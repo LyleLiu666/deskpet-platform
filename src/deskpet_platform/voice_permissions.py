@@ -11,6 +11,8 @@ import tempfile
 from .file_lock import acquire, release
 from .pairing import DeviceConfig
 
+ONBOARD_MCP_READOUTS = frozenset({"inbox_status", "session_summary"})
+
 VOICE_TOOLS = {
     'device_status': '查看设备连接、页面和角色状态',
     'list_role_actions': '查看当前角色支持的动作',
@@ -18,6 +20,8 @@ VOICE_TOOLS = {
     'open_page': '临时打开设备支持的页面',
     'battery_status': '查看电池电压、估算电量和供电状态',
     'weather_status': '查看设备上的当前天气与数据状态',
+    'session_summary': '查看活跃编程会话',
+    'inbox_status': '查看未读与待答提醒',
     'quota_status': '查看设备收到的各来源额度与数据状态',
     'device_settings': '查看或临时调整音量、亮度',
     'device_restart': '请求在设备屏幕上确认软重启',

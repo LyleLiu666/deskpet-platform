@@ -846,7 +846,7 @@ class CaptureServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(available), {'device_status', 'list_role_actions', 'play_role_action',
                                              'open_page', 'battery_status', 'weather_status', 'quota_status',
                                              'device_settings', 'device_restart',
-                                             'music_control', 'photo_slideshow'})
+                                             'music_control', 'photo_slideshow', 'inbox_status', 'session_summary'})
             self.assertTrue(available['device_restart']['requires_confirmation'])
             self.assertFalse(available['device_settings']['requires_confirmation'])
             session.client = self.board()
@@ -855,6 +855,8 @@ class CaptureServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(legacy['device_restart'])
             self.assertFalse(legacy['device_settings'])
             self.assertFalse(legacy['open_page'])
+            self.assertFalse(legacy['session_summary'])
+            self.assertFalse(legacy['inbox_status'])
             self.assertFalse(legacy['weather_status'])
             self.assertFalse(legacy['quota_status'])
             self.assertFalse(legacy['music_control'])

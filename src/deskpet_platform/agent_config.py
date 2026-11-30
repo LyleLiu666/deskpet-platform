@@ -22,7 +22,7 @@ _GROUP_FIELDS = {
     "tts": {"url", "token", "model", "voice"},
     "persona": {"prompt", "user_name", "device_name"},
 }
-_ROOT_FIELDS = {"mode", "wake_enabled", *_GROUP_FIELDS}
+_ROOT_FIELDS = {"mode", "wake_enabled", "allow_voice_session_titles", *_GROUP_FIELDS}
 
 
 class AgentConfigUnconfirmed(DeviceError):
@@ -42,12 +42,13 @@ def _valid_text(value, maximum, *, extra_whitespace=""):
             all(char in extra_whitespace or 32 <= ord(char) < 127 or ord(char) >= 160 for char in value))
 
 
-def _valid_url(value):
+def _valid_url(value, *, streaming=False):
     if not isinstance(value, str) or len(value) > 256 or any(not 33 <= ord(char) < 127 for char in value):
         return False
     if not value:
         return True
-    if not value.startswith(("https://", "http://")) or any(char in value for char in "\\?#"):
+    schemes = ("https://", "http://", "ws://", "wss://") if streaming else ("https://", "http://")
+    if not value.startswith(schemes) or any(char in value for char in "\\?#"):
         return False
     parsed = urlsplit(value)
     host = parsed.hostname
@@ -60,10 +61,10 @@ def _valid_url(value):
     try:
         address = ip_address(host)
     except ValueError:
-        return (parsed.scheme == "https" and not parsed.netloc.startswith("[") and
+        return (parsed.scheme in ("https", "wss") and not parsed.netloc.startswith("[") and
                 all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) is not None
                     for part in host.split(".")))
-    return parsed.scheme == "https" or any(address in network for network in _PRIVATE_NETWORKS)
+    return parsed.scheme in ("https", "wss") or any(address in network for network in _PRIVATE_NETWORKS)
 
 
 def _validate_group(group, values):
@@ -71,7 +72,7 @@ def _validate_group(group, values):
         raise ValueError
     for field, value in values.items():
         if field == "url":
-            valid = _valid_url(value)
+            valid = _valid_url(value, streaming=group == "chat")
         elif field == "token":
             valid = isinstance(value, str) and len(value) <= 512 and all(33 <= ord(char) <= 126 for char in value)
         elif field == "tool_format":
@@ -96,7 +97,7 @@ def encode_agent_config(patch):
             if key == "mode":
                 if value not in AGENT_MODES:
                     raise ValueError
-            elif key == "wake_enabled":
+            elif key in ("wake_enabled", "allow_voice_session_titles"):
                 if type(value) is not bool:
                     raise ValueError
             else:

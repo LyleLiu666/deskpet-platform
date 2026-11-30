@@ -77,7 +77,7 @@ from .transcription import (
 )
 from .voice_agent import AgentError, ChatBackend, configured_chat_backend
 from .voice_conversation import create_device_conversation
-from .voice_permissions import VOICE_TOOLS, VoicePermissions
+from .voice_permissions import ONBOARD_MCP_READOUTS, VOICE_TOOLS, VoicePermissions
 from .board_readouts import BOARD_READOUTS
 from .voice_tools import build_voice_tools, voice_tool_requires_confirmation, voice_tool_supported
 from .wifi_link import NO_DEVICE_REPLY_HELP, probe_board
@@ -1250,7 +1250,8 @@ class BoardSession:
         capabilities = client.channel.capabilities if client is not None else None
         result = {'status': status, 'enabled': sorted(active), 'available': [
             {'name': name, 'description': description, 'requires_confirmation': voice_tool_requires_confirmation(name),
-             'device_supported': None if capabilities is None else voice_tool_supported(name, capabilities)}
+             'device_supported': None if capabilities is None else (capabilities.get('xz_mcp') == 1
+                 if name in ONBOARD_MCP_READOUTS else voice_tool_supported(name, capabilities))}
             for name, description in VOICE_TOOLS.items()
         ]}
         if sync is not None:
@@ -1270,7 +1271,8 @@ class BoardSession:
                     not self._matches_voice_pairing(client, DeviceConfig.load(self.path))):
                 return 'pending'
             enabled = frozenset(name for name in self.voice_permissions.enabled()
-                                if name not in BOARD_READOUTS or client.channel.capabilities.get(name) == 1)
+                                if (name not in BOARD_READOUTS or client.channel.capabilities.get(name) == 1)
+                                and (name not in ONBOARD_MCP_READOUTS or client.channel.capabilities.get('xz_mcp') == 1))
             sent = (client, client.channel.epoch, enabled)
             if self.voice_policy_sent != sent:
                 self.voice_policy_sent = None
@@ -2835,7 +2837,7 @@ def create_server(config_path, role_dir=None, token_root=None, usb_port=None, to
     async def desk_voice_tools(enabled: list[Literal['device_status', 'list_role_actions', 'play_role_action',
                                                      'open_page', 'battery_status', 'weather_status', 'quota_status',
                                                      'device_settings', 'device_restart', 'music_control',
-                                                     'photo_slideshow']] | None = None,
+                                                     'photo_slideshow', 'session_summary', 'inbox_status']] | None = None,
                                device_id: str | None = None) -> dict[str, Any]:
         """查看语音助手工具和确认要求，或用完整 enabled 列表替换授权。空列表撤销全部。"""
         return await sessions.resolve(device_id).voice_tool_settings(enabled)
@@ -2845,7 +2847,7 @@ def create_server(config_path, role_dir=None, token_root=None, usb_port=None, to
                                 device_id: str | None = None) -> dict[str, Any]:
         """查询板载助手模式、令牌配置状态和最后已应用的交易，或提交用户明确提供的配置补丁。
 
-        补丁可包含 mode、chat、asr、tts、persona、wake_enabled。令牌只写不读。
+        补丁可包含 mode、chat、asr、tts、persona、wake_enabled、allow_voice_session_titles。chat.url 可配置小智 ws/wss 服务。令牌只写不读。
         """
         return await sessions.resolve(device_id).agent_config(config)
 

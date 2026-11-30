@@ -183,6 +183,13 @@ class AgentConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await session.sync_onboard_voice_permissions(client), "applied")
         client.channel.send.assert_awaited_with("voice_permissions_set", enabled=["battery_status", "weather_status"])
 
+    def test_xiaozhi_config_uses_chat_endpoint_and_explicit_privacy_switch(self):
+        for url in ("ws://192.168.1.2:8080/xiaozhi/v1/", "wss://voice.example.test/ws"):
+            patch = {"chat": {"url": url}, "allow_voice_session_titles": True}
+            self.assertEqual(json.loads(encode_agent_config(patch)), patch)
+            with self.assertRaises(ValueError):
+                encode_agent_config({"asr": {"url": url}})
+
     def test_invalid_config_never_echoes_the_supplied_value(self):
         cases = [
             {"chat": {"url": "http://127.0.0.1/v1", "token": "sensitive"}},

@@ -771,7 +771,13 @@ class Client:
                 any(type(value) is not bool for value in configured.values()) or
                 tx is not None and not valid_agent_config_tx(tx)):
             raise DeviceError("invalid_agent_config_status")
-        return {"mode": mode, "configured": configured, "last_applied_tx": tx}
+        status = {"mode": mode, "configured": configured, "last_applied_tx": tx}
+        if "allow_voice_session_titles" in reply:
+            flag = reply["allow_voice_session_titles"]
+            if type(flag) is not bool:
+                raise DeviceError("invalid_agent_config_status")
+            status["allow_voice_session_titles"] = flag
+        return status
 
     async def apply_agent_config(self, patch):
         """Send a validated patch once. A lost commit ACK does not authorize a replay."""
