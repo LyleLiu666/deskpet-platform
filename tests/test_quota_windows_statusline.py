@@ -10,7 +10,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from deskpet_platform.quota_statusline import MARKER, _command, _metadata
+
+import psutil
+
+from deskpet_platform.quota_statusline import MARKER, _command, _metadata, configure
 from deskpet_platform.quota_windows_statusline import PREFIX, BOOT_PREFIX, BOOT_SUFFIX
 from deskpet_platform.quota_capture import QuotaStore
 
@@ -31,6 +34,21 @@ class WindowsStatuslineEncodingTests(unittest.TestCase):
                 self.assertEqual(_metadata(wrapped), value)
                 with self.assertRaises(ValueError):
                     _metadata(wrapped[:-5] + "AAAAA")
+
+        # Upgrade a command saved by the shipped v2 installer. Existing settings
+        # must remain reversible, and unrelated status-line fields survive.
+        legacy = (Path(__file__).with_name("fixtures") / "windows_statusline_v2.txt").read_text().strip()
+        old = _metadata(legacy)
+        self.assertEqual(old["original_command"], "echo '$x & 中文'")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text(json.dumps({"statusLine": {"command": legacy, "padding": 2}}))
+            self.assertTrue(configure(path, old["source"], Path(tmp) / "quota.db", enabled=True))
+            current = json.loads(path.read_text())["statusLine"]["command"]
+            self.assertNotEqual(current, legacy)
+            self.assertEqual(_metadata(current)["windows_shell"], old["windows_shell"])
+            self.assertTrue(configure(path, old["source"], Path(tmp) / "quota.db", enabled=False))
+            self.assertEqual(json.loads(path.read_text())["statusLine"], {"command": old["original_command"], "padding": 2})
 
     def test_other_valid_compression_levels_can_still_be_removed(self):
         value = self.metadata("cmd")
@@ -70,14 +88,30 @@ class WindowsStatuslineEncodingTests(unittest.TestCase):
                 encoded = _command(value)[len(PREFIX):]
                 return subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                                       input=payload, capture_output=True, timeout=15)
+            def assert_quota_recorded():
+                store = QuotaStore(value["store"])
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    reading = store.read("claude_code", time.time())
+                    if reading:
+                        self.assertEqual(reading["quotas"][0][:2], [80, 300])
+                        return
+                    time.sleep(0.02)
+                self.fail("background collector did not record the quota")
+
             result = run()
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (0, b"old:" + payload, b"previous-error"))
-            self.assertEqual(QuotaStore(value["store"]).read("claude_code", time.time())["quotas"][0][:2], [80, 300])
+            assert_quota_recorded()
             value["executable"] = str(root / "missing")
             result = run()
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (0, b"old:" + payload, b"previous-error"))
+
+            value.update(executable=sys.executable, store=str(root / "standalone.db"), original_command=None)
+            result = run()
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+            assert_quota_recorded()
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required for the proxy rehearsal")
     def test_stalled_capture_does_not_block_existing_statusline(self):
@@ -87,9 +121,18 @@ class WindowsStatuslineEncodingTests(unittest.TestCase):
             package = root / "deskpet_platform"
             package.mkdir()
             (package / "__init__.py").write_text("", encoding="utf-8")
-            (package / "quota_capture.py").write_text("import time; time.sleep(30)", encoding="utf-8")
+            (package / "quota_capture.py").write_text(
+                "import os, time; from pathlib import Path\n"
+                "root = Path(__file__).parent.parent\n"
+                "(root/'collector').write_text(str(os.getpid()))\n"
+                "while not (root/'forwarded').exists(): time.sleep(0.01)\n"
+                "(root/'overlap').touch()\n"
+                "time.sleep(30)\n", encoding="utf-8")
             old = root / "previous.py"
-            old.write_text("import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())", encoding="utf-8")
+            old.write_text("import sys; from pathlib import Path\n"
+                           "data = sys.stdin.buffer.read(); root = Path(__file__).parent\n"
+                           "(root/'forwarded').touch(); sys.stdout.buffer.write(data)",
+                           encoding="utf-8")
             quote = lambda value: "'" + str(value).replace("'", "''") + "'"
             value = self.metadata("powershell")
             value.update(store=str(root / "quota.sqlite3"), executable=sys.executable,
@@ -97,11 +140,21 @@ class WindowsStatuslineEncodingTests(unittest.TestCase):
                          windows_shell=["powershell", powershell])
             env = os.environ.copy()
             env["PYTHONPATH"] = str(root)
-            payload = b'{"fixture":"preserved"}'
+            # Larger than a pipe: a collector that never reads cannot own the foreground stdin.
+            payload = b'{"fixture":"' + b'x' * 160000 + b'"}'
             encoded = _command(value)[len(PREFIX):]
             result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                                     input=payload, capture_output=True, timeout=3, env=env)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, payload, b""))
+
+            # Collection really ran and the supervisor reaped it, outside the 3s foreground gate.
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if (root / "overlap").exists() and not psutil.pid_exists(int((root / "collector").read_text())):
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("collector did not overlap forwarding or was left running")
 
     @unittest.skipUnless(os.name != "nt" and shutil.which("pwsh") and shutil.which("bash"),
                          "a POSIX Bash and PowerShell are required for this proxy rehearsal")

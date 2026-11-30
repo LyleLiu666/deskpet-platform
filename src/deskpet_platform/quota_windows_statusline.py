@@ -5,76 +5,92 @@ import io
 import json
 import subprocess
 
+from . import _quota_windows_statusline_v2 as v2
+from .quota_capture import MAX_INPUT_BYTES
+
 PREFIX = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
-MARKER = "# deskpet-quota-windows-v2-"
-BOOT_PREFIX = "$ProgressPreference='SilentlyContinue';$null='deskpet-quota-windows-v2';$z=[Convert]::FromBase64String('"
-BOOT_SUFFIX = "');$s=[IO.Compression.GzipStream]::new([IO.MemoryStream]::new($z),[IO.Compression.CompressionMode]::Decompress);iex (([IO.StreamReader]::new($s)).ReadToEnd())"
+MARKER = "# deskpet-quota-windows-v3-"
+BOOT_PREFIX = "$ProgressPreference='SilentlyContinue';$null='deskpet-quota-windows-v3';$z=[Convert]::FromBase64String('"
+BOOT_SUFFIX = "');$s=[IO.Compression.GzipStream]::new([IO.MemoryStream]::new($z),[IO.Compression.CompressionMode]::Decompress);. ([ScriptBlock]::Create(([IO.StreamReader]::new($s)).ReadToEnd()))"
+
 
 # This script is embedded in the Agent's setting. It can still forward input
 # to the original command if the DeskPet Python environment is removed.
+# The watchdog has no handles to the Agent's output. Its input is handed over
+# before detaching so it can kill and reap even a collector that never reads.
+# Windows communicate() writes stdin synchronously. The timer must be able to
+# kill the collector even while that write is blocked on a full pipe.
+WATCHDOG = """import subprocess, sys, threading
+data = sys.stdin.buffer.read()
+with subprocess.Popen([sys.executable, '-m', 'deskpet_platform.quota_capture', *sys.argv[1:]],
+                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as collector:
+    deadline = threading.Timer(1.5, collector.kill)
+    deadline.start()
+    try:
+        collector.communicate(data)
+    finally:
+        deadline.cancel()
+"""
+
+# The 250ms limit only bounds input handoff to a worker that fails to read.
+# The original command already has the input and EOF at that point.
 SCRIPT = r'''
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
 try { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 function Decode([string]$value) {
     [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value))
 }
-$meta = (Decode '__METADATA__') | ConvertFrom-Json
-$captureArgs = Decode '__CAPTURE_ARGS__'
-$previousArgs = Decode '__PREVIOUS_ARGS__'
-$inputStream = [IO.MemoryStream]::new()
-[Console]::OpenStandardInput().CopyTo($inputStream)
-$data = $inputStream.ToArray()
-$inputStream.Dispose()
-function RunCommand([string]$exe, [string]$arguments, [byte[]]$bytes, [bool]$discard) {
-    $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = $exe
-    $info.Arguments = $arguments
+function StartChild([string]$exe, [string]$arguments, [bool]$quiet) {
+    $info = [Diagnostics.ProcessStartInfo]::new($exe, $arguments)
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
     if ($info.PSObject.Properties["StandardInputEncoding"]) {
         $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     }
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $info
-    try {
-        if (!$process.Start()) { return -1 }
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        if ($discard) { $out = [IO.Stream]::Null; $err = [IO.Stream]::Null }
-        else { $out = [Console]::OpenStandardOutput(); $err = [Console]::OpenStandardError() }
-        $outTask = $process.StandardOutput.BaseStream.CopyToAsync($out)
-        $errTask = $process.StandardError.BaseStream.CopyToAsync($err)
+    $info.RedirectStandardOutput = $quiet
+    $info.RedirectStandardError = $quiet
+    [Diagnostics.Process]::Start($info)
+}
+$previous = $null
+$result = 0
+if (__HAS_ORIGINAL__) {
+    try { $previous = StartChild (Decode '__SHELL__') (Decode '__PREVIOUS_ARGS__') $false }
+    catch { $result = 1 }
+}
+try {
+    $inputStream = [IO.MemoryStream]::new()
+    [Console]::OpenStandardInput().CopyTo($inputStream)
+    $data = $inputStream.ToArray()
+    $inputStream.Dispose()
+    if ($null -ne $previous) {
+        $pipe = $previous.StandardInput.BaseStream
+        try { $pipe.Write($data, 0, $data.Length) } catch [IO.IOException] {}
+        finally { $pipe.Close() }
+    }
+    if ($data.Length -le __MAX_BYTES__) {
+        $worker = $null
         try {
-            $write = $process.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
-            if ($discard -and !$write.Wait(1500)) {
-                $process.Kill(); $null = $process.WaitForExit(500); return -1
-            }
-            $null = $write.GetAwaiter().GetResult()
-            $process.StandardInput.Close()
-        } catch { try { $process.StandardInput.Close() } catch {} }
-        if ($discard) {
-            $remaining = 1500 - [int]$watch.ElapsedMilliseconds
-            if ($remaining -le 0 -or !$process.WaitForExit($remaining)) {
-                $process.Kill(); $null = $process.WaitForExit(500); return -1
-            }
+            $worker = StartChild (Decode '__EXE__') (Decode '__CAPTURE_ARGS__') $true
+            $pipe = $worker.StandardInput.BaseStream
+            $write = $pipe.WriteAsync($data, 0, $data.Length)
+            if (!$write.Wait(250)) { throw 'capture input stalled' }
+            $pipe.Close()
+        } catch {
+            if ($null -ne $worker) { try { $worker.Kill() } catch {} }
+        } finally {
+            if ($null -ne $worker) { $worker.Dispose() }
         }
-        $process.WaitForExit()
-        $null = $outTask.GetAwaiter().GetResult()
-        $null = $errTask.GetAwaiter().GetResult()
-        return $process.ExitCode
-    } catch { return -1 }
-    finally { $process.Dispose() }
+    }
+    if ($null -ne $previous) {
+        $previous.WaitForExit()
+        $result = $previous.ExitCode
+    }
+} finally {
+    if ($null -ne $previous) { $previous.Dispose() }
 }
-$ignored = RunCommand $meta.executable $captureArgs $data $true
-if ($null -ne $meta.original_command -and $meta.original_command.Length -gt 0) {
-    $result = RunCommand ($meta.windows_shell[1]) $previousArgs $data $false
-    if ($result -lt 0) { exit 1 }
-    exit $result
-}
-exit 0
+exit $result
 '''.lstrip()
 
 
@@ -82,8 +98,8 @@ def _b64(value):
     return base64.b64encode(value.encode("utf-8")).decode("ascii")
 
 
-def _script(metadata):
-    shell, executable = metadata["windows_shell"]
+def _script(metadata, *, legacy=False):
+    shell, shell_path = metadata["windows_shell"]
     original = metadata["original_command"] or ""
     limit = 7500 if shell == "cmd" else 24000
     if len(original.encode("utf-16le")) // 2 > limit:
@@ -96,13 +112,20 @@ def _script(metadata):
         previous_args = f'/d /s /c "{original}"'
     else:
         raise ValueError("不支持的 Windows 状态栏命令环境。")
-    capture_args = subprocess.list2cmdline(["-m", "deskpet_platform.quota_capture",
-                                            metadata["source"], metadata["store"]])
+    quota_args = [metadata["source"], metadata["store"]]
     encoded_meta = _b64(json.dumps(metadata, ensure_ascii=True, separators=(",", ":")))
-    script = (MARKER + encoded_meta + "\n" + SCRIPT.replace("__METADATA__", encoded_meta)
-              .replace("__CAPTURE_ARGS__", _b64(capture_args))
-              .replace("__PREVIOUS_ARGS__", _b64(previous_args)))
-    return script
+    if legacy:
+        capture_args = subprocess.list2cmdline(["-m", "deskpet_platform.quota_capture", *quota_args])
+        body = v2.SCRIPT.replace("__METADATA__", encoded_meta)
+        marker = v2.MARKER
+    else:
+        capture_args = subprocess.list2cmdline(["-c", WATCHDOG, *quota_args])
+        body = (SCRIPT.replace("__HAS_ORIGINAL__", "$true" if original else "$false")
+                .replace("__SHELL__", _b64(shell_path)).replace("__EXE__", _b64(metadata["executable"]))
+                .replace("__MAX_BYTES__", str(MAX_INPUT_BYTES)))
+        marker = MARKER
+    return (marker + encoded_meta + "\n" + body.replace("__CAPTURE_ARGS__", _b64(capture_args))
+            .replace("__PREVIOUS_ARGS__", _b64(previous_args)))
 
 
 def command(metadata):
@@ -121,20 +144,24 @@ def metadata(command_text):
         return None
     try:
         bootstrap = base64.b64decode(command_text[len(PREFIX):], validate=True).decode("utf-16le")
-        if not bootstrap.startswith(BOOT_PREFIX):
+        legacy = bootstrap.startswith(v2.BOOT_PREFIX)
+        prefix = v2.BOOT_PREFIX if legacy else BOOT_PREFIX
+        suffix = v2.BOOT_SUFFIX if legacy else BOOT_SUFFIX
+        if not bootstrap.startswith(prefix):
             return None
-        if not bootstrap.endswith(BOOT_SUFFIX):
+        if not bootstrap.endswith(suffix):
             raise ValueError
-        compressed = base64.b64decode(bootstrap[len(BOOT_PREFIX):-len(BOOT_SUFFIX)], validate=True)
+        compressed = base64.b64decode(bootstrap[len(prefix):-len(suffix)], validate=True)
         with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
             script = stream.read(131073).decode("utf-8")
         if len(script) > 131072:
             raise ValueError
         first = script.split("\n", 1)[0]
-        if not first.startswith(MARKER):
-            return None
-        data = json.loads(base64.b64decode(first[len(MARKER):], validate=True))
-        if _script(data) != script:
+        marker = v2.MARKER if legacy else MARKER
+        if not first.startswith(marker):
+            raise ValueError
+        data = json.loads(base64.b64decode(first[len(marker):], validate=True))
+        if _script(data, legacy=legacy) != script:
             raise ValueError
         return data
     except (ValueError, TypeError, KeyError, UnicodeError, IndexError, OSError, EOFError):
