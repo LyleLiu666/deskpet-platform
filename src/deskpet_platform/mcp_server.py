@@ -32,7 +32,7 @@ from .adaptive_speed.runtime import AdaptiveRuntime
 from .agent_config import AgentConfigUnconfirmed
 from .agent_speed_probe import AgentSpeedProbe, find_installed_probe
 from .agent_tool_callback import fit_callback_result
-from .card_upload import MAX_FILE_BYTES, MUSIC_DIRECTORIES, validate_music_path, validate_path
+from .card_upload import MAX_FILE_BYTES, MUSIC_DIRECTORIES, validate_music_path, validate_path, voice_asset_path
 from .channel import AckTimeout, CommandRejected, DeviceError
 from .device_lock import DeviceBusyError
 from .client import (
@@ -2083,7 +2083,8 @@ class BoardSession:
                 return {"status": "connection_changed", "completed": [], "connection": self.snapshot}
             if client.channel.capabilities.get('card_restricted_paths')==1:
                 def supported(path):
-                    return (client.channel.capabilities.get('music_library') == 1 and path.startswith(MUSIC_DIRECTORIES) or
+                    return (client.channel.capabilities.get('voice_asset_upload') == 1 and voice_asset_path(path) or
+                            client.channel.capabilities.get('music_library') == 1 and path.startswith(MUSIC_DIRECTORIES) or
                             client.channel.capabilities.get('photo_jpeg_upload')==1 and re.fullmatch(r'photos/p-[0-9a-f]{16}\.jpg',path) or
                             client.channel.capabilities.get('wallpaper_jpeg_upload')==1 and re.fullmatch(r'wallpapers/[A-Za-z0-9][A-Za-z0-9_-]{0,23}-[0-9a-f]{16}\.jpg',path) or
                             client.channel.capabilities.get('theme_json_upload')==1 and re.fullmatch(r'themes/[A-Za-z0-9][A-Za-z0-9_-]{0,23}-[0-9a-f]{16}\.json',path))
@@ -2847,7 +2848,7 @@ def create_server(config_path, role_dir=None, token_root=None, usb_port=None, to
                                 device_id: str | None = None) -> dict[str, Any]:
         """查询板载助手模式、令牌配置状态和最后已应用的交易，或提交用户明确提供的配置补丁。
 
-        补丁可包含 mode、chat、asr、tts、persona、wake_enabled、allow_voice_session_titles。chat.url 可配置小智 ws/wss 服务。令牌只写不读。
+        补丁可包含 mode、chat、asr、tts、persona、wake_enabled、allow_voice_session_titles、allow_persona_sync。chat.url 可配置小智 ws/wss 服务。令牌只写不读。
         """
         return await sessions.resolve(device_id).agent_config(config)
 
@@ -3003,8 +3004,8 @@ def create_server(config_path, role_dir=None, token_root=None, usb_port=None, to
 
     @server.tool()
     async def desk_upload_files(files: list[CardFile], device_id: str | None = None) -> dict[str, Any]:
-        """将普通文件传到托肯储存卡的 desk/ 或 photos/。source 是绝对路径。角色资源请用 desk_install_role。"""
-        if any(item.path.startswith("roles/") for item in files):
+        """将文件传到托肯储存卡。语音助手支持 DeskPet/wake_model.bin 和 roles/<角色 ID>/persona.json。source 是绝对路径。角色动画请用 desk_install_role。"""
+        if any(item.path.startswith("roles/") and not voice_asset_path(item.path) for item in files):
             raise ValueError("请用 desk_install_role 校验并安装角色资源。")
         session = sessions.resolve(device_id)
         return await session.upload_files(files)

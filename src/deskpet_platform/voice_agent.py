@@ -246,10 +246,11 @@ class ChatBackend:
         except (KeyError, ValueError, TypeError, UnicodeError, json.JSONDecodeError):
             raise AgentError('model_invalid_response') from None
 
-    async def _spoken_events(self, response):
+    @staticmethod
+    async def _spoken_events(response):
         buffer = bytearray()
         fields = []
-        async for chunk in self._response_chunks(response):
+        async for chunk in ChatBackend._response_chunks(response):
             buffer.extend(chunk)
             while True:
                 newline = buffer.find(b'\n')

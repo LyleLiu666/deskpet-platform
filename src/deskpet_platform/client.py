@@ -774,11 +774,13 @@ class Client:
                 tx is not None and not valid_agent_config_tx(tx)):
             raise DeviceError("invalid_agent_config_status")
         status = {"mode": mode, "configured": configured, "last_applied_tx": tx}
-        if "allow_voice_session_titles" in reply:
-            flag = reply["allow_voice_session_titles"]
+        for field in ("allow_voice_session_titles","allow_persona_sync"):
+            if field not in reply:
+                continue
+            flag = reply[field]
             if type(flag) is not bool:
                 raise DeviceError("invalid_agent_config_status")
-            status["allow_voice_session_titles"] = flag
+            status[field] = flag
         return status
 
     async def apply_agent_config(self, patch):

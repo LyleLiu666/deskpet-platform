@@ -41,7 +41,14 @@ def validate_music_path(path):
         raise ValueError("歌曲名须为有效的 MP3 或 FLAC 文件名，最长 120 字节。")
 
 
+def voice_asset_path(path):
+    return isinstance(path, str) and (path == "DeskPet/wake_model.bin" or
+                                     re.fullmatch(r"roles/[A-Za-z0-9_-]{1,48}/persona[.]json", path) is not None)
+
+
 def validate_path(path):
+    if voice_asset_path(path):
+        return
     if isinstance(path, str) and path.startswith(MUSIC_DIRECTORIES):
         return validate_music_path(path)
     if not isinstance(path, str) or len(path) > 110 or not path.startswith(("roles/", "desk/", "photos/", "themes/", "wallpapers/")):

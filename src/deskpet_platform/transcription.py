@@ -111,7 +111,7 @@ async def _dashscope_event(socket, task_id):
         raise TranscriptionError('invalid_response') from None
 
 
-async def transcribe_dashscope_pcm(pcm: bytes, service: DashScopeTranscription) -> str:
+async def transcribe_dashscope_pcm(pcm: bytes, service: DashScopeTranscription, *, model: str = "paraformer-realtime-v2") -> str:
     """Recognize buffered board audio over Paraformer's duplex WebSocket."""
     import aiohttp
 
@@ -170,7 +170,7 @@ async def transcribe_dashscope_pcm(pcm: bytes, service: DashScopeTranscription) 
                 await socket.send_json({
                     'header': {'action': 'run-task', 'task_id': task_id, 'streaming': 'duplex'},
                     'payload': {'task_group': 'audio', 'task': 'asr', 'function': 'recognition',
-                                'model': 'paraformer-realtime-v2', 'parameters': parameters, 'input': {}},
+                                'model': model, 'parameters': parameters, 'input': {}},
                 })
                 event, _ = await _dashscope_event(socket, task_id)
                 if event != 'task-started':
@@ -193,13 +193,14 @@ async def transcribe_dashscope_pcm(pcm: bytes, service: DashScopeTranscription) 
 
 
 async def transcribe_pcm(pcm: bytes, *, api_key: str, model: str,
-                         transport: httpx.AsyncBaseTransport | None = None) -> str:
+                         transport: httpx.AsyncBaseTransport | None = None, endpoint: str = _ENDPOINT) -> str:
     """Send 24 kHz mono signed 16-bit PCM and return bounded recognized text."""
     if not isinstance(pcm, bytes) or not pcm or len(pcm) > MAX_PCM_BYTES or len(pcm) % 2:
         raise ValueError("invalid PCM")
-    if not _valid_key(api_key):
+    if not (isinstance(api_key, str) and 0 < len(api_key) <= 512 and all(33 <= ord(c) <= 126 for c in api_key)):
         raise ValueError("invalid API key")
-    if not _valid_model(model):
+    if not (isinstance(model, str) and 0 < len(model) <= 128 and model.isprintable() and
+            (endpoint != _ENDPOINT or _valid_model(model))):
         raise ValueError("invalid model")
 
     wav = io.BytesIO()
@@ -212,7 +213,7 @@ async def transcribe_pcm(pcm: bytes, *, api_key: str, model: str,
         async with httpx.AsyncClient(transport=transport, timeout=30, follow_redirects=False,
                                      trust_env=False) as client:
             async with client.stream(
-                "POST", _ENDPOINT,
+                "POST", endpoint,
                 headers={"Authorization": f"Bearer {api_key}", "Accept-Encoding": "identity"},
                 data={"model": model}, files={"file": ("speech.wav", wav.getvalue(), "audio/wav")},
             ) as response:

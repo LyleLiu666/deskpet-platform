@@ -446,6 +446,24 @@ class CardUploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['photo'],'p-'+hashlib.sha256(written[path]).hexdigest()[:16])
             self.assertTrue(written[path].startswith(b'\xff\xd8'))
 
+    async def test_voice_assets_use_paired_transfer_on_capable_boards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "asset"
+            source.write_bytes(b"test")
+            caps = {"card_restricted_paths": 1}
+            client = SimpleNamespace(channel=SimpleNamespace(capabilities=caps), upload_file=AsyncMock(return_value={"stored": True}))
+            session = BoardSession(root/"device.json", no_token_probe=True)
+            session.client = client
+            items = [CardFile(source=str(source), path=path) for path in
+                     ("DeskPet/wake_model.bin", "roles/sun/persona.json")]
+            with self.assertRaises(ValueError):
+                await session.upload_files(items)
+            client.upload_file.assert_not_awaited()
+            caps["voice_asset_upload"] = 1
+            self.assertEqual((await session.upload_files(items))["status"], "completed")
+            self.assertEqual([call.args[0] for call in client.upload_file.await_args_list], [item.path for item in items])
+
     async def test_restricted_board_rejects_unsupported_batch_before_any_write(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);source=root/'item';source.write_bytes(b'anything')

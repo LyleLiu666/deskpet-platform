@@ -22,7 +22,7 @@ _GROUP_FIELDS = {
     "tts": {"url", "token", "model", "voice"},
     "persona": {"prompt", "user_name", "device_name"},
 }
-_ROOT_FIELDS = {"mode", "wake_enabled", "allow_voice_session_titles", *_GROUP_FIELDS}
+_ROOT_FIELDS = {"mode", "wake_enabled", "allow_voice_session_titles", "allow_persona_sync", *_GROUP_FIELDS}
 
 
 class AgentConfigUnconfirmed(DeviceError):
@@ -78,7 +78,7 @@ def _validate_group(group, values):
         elif field == "tool_format":
             valid = value in ("native", "json")
         elif field in ("user_name", "device_name"):
-            validate_voice_name(value, empty_ok=field == "user_name")
+            validate_voice_name(value, empty_ok=True)
             valid = True
         elif field == "prompt":
             valid = _valid_text(value, 1024, extra_whitespace="\n\r\t")
@@ -97,7 +97,7 @@ def encode_agent_config(patch):
             if key == "mode":
                 if value not in AGENT_MODES:
                     raise ValueError
-            elif key in ("wake_enabled", "allow_voice_session_titles"):
+            elif key in ("wake_enabled", "allow_voice_session_titles", "allow_persona_sync"):
                 if type(value) is not bool:
                     raise ValueError
             else:
