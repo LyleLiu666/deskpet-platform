@@ -730,6 +730,8 @@ class Client:
         if source not in SOURCES:
             raise ValueError("额度来源无效。")
         fields = {key: value for key, value in reading.items() if key != "source"}
+        if self.channel.capabilities.get("xz_mcp") != 1:
+            fields.pop("plan", None)
         async with self._operation:
             return await self.channel.send("quota_snapshot", source=SOURCES.index(source), **fields)
 

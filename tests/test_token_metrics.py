@@ -35,10 +35,10 @@ class TokenMetricsTests(unittest.TestCase):
         result = {"rateLimitsByLimitId": {"codex": {
             "primary": {"windowDurationMins": 300, "usedPercent": 100, "resetsAt": 1050},
             "secondary": {"windowDurationMins": 10080, "usedPercent": 80, "resetsAt": 2000},
-            "credits": {"balance": "0.00"},
+            "credits": {"balance": "0.00"}, "planType": "pro",
         }}, "rateLimitResetCredits": {"availableCount": 0}}
         self.assertEqual(quota_reading(result, 1050),
-                         {"quotas": [[20, 10080, 2000]], "credits": "0", "reset_cards": 0})
+                         {"quotas": [[20, 10080, 2000]], "credits": "0", "reset_cards": 0, "plan": "pro"})
 
     def test_two_sessions_prefer_modern_usage_and_keep_independent_quota_windows(self):
         now = 1800000000

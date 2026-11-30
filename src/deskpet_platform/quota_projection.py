@@ -46,7 +46,7 @@ def project_quota(source, *, codex=None, claude=None, antigravity=None, now):
                 if len(result["quotas"]) == 2:
                     break
     if source == "codex":
-        for key in ("credits", "reset_cards"):
+        for key in ("plan", "credits", "reset_cards"):
             if key in values:
                 result[key] = values[key]
     return result

@@ -16,6 +16,9 @@ def quota_reading(result, now):
         if fallback.get('limitId') == 'codex':
             bucket = fallback
     extras = {}
+    plan = (bucket or {}).get("planType")
+    if isinstance(plan, str) and plan in ("free", "go", "plus", "pro", "team", "business", "enterprise", "edu"):
+        extras["plan"] = plan
     credits = (bucket or {}).get('credits') or {}
     balance = credits.get('balance')
     if isinstance(balance, str) and len(balance) <= 32:
