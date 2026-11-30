@@ -55,6 +55,7 @@ from .pairing import DeviceConfig, valid_device_uuid
 from .quota_capture import QuotaStore
 from .quota_projection import ANTIGRAVITY_WINDOWS, SOURCES, project_quota
 from .role_example import create_role_example
+from .role_packer import pack_role
 from .reference_collector import ReferenceCollector
 from .role_requirements import inspect_role_requirements
 from .role_sources import list_role_sources, select_role_source
@@ -3027,8 +3028,41 @@ def create_server(config_path, role_dir=None, token_root=None, usb_port=None, to
 
     @server.tool()
     async def desk_create_role_example(destination: str) -> dict[str, str]:
-        """在本机生成用于体验安装和图鉴播放的 Pocket Bot 技术样例。destination 为新的 ZIP 文件绝对路径。无需连接托肯。"""
+        """在本机生成用于体验安装和图鉴播放的 Pocket Bot 示例角色包。destination 为新的 ZIP 文件绝对路径。无需连接托肯。"""
         return await asyncio.to_thread(create_role_example, destination)
+
+    @server.tool()
+    async def desk_pack_role(
+        source: str,
+        destination: str,
+        role_id: str,
+        name: str,
+        background: str | None = None,
+        columns: int = 1,
+        rows: int = 1,
+        frame_duration_ms: int = 140,
+        remove_bg: bool = False,
+        preview_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """将现成的 GIF 动图、Sprite Sheet 精灵表或 PNG 序列帧目录自动统一脚底锚点并打包为标准 role1 ZIP，可选输出 320x240 首页合成预览图。路径均为本机绝对路径，role_id 须以 user- 开头。无需连接托肯。"""
+        try:
+            return await asyncio.to_thread(
+                pack_role,
+                source,
+                destination,
+                role_id=role_id,
+                name=name,
+                background=background,
+                columns=columns,
+                rows=rows,
+                frame_duration_ms=frame_duration_ms,
+                remove_bg=remove_bg,
+                preview_dir=preview_dir,
+            )
+        except ValueError as error:
+            return {"status": "invalid", "reason": str(error)}
+        except OSError:
+            return {"status": "invalid", "reason": "无法读取素材或写入角色 ZIP，请检查本机路径、权限和可用空间。"}
 
     @server.tool()
     async def desk_check_role(source: str, preview_dir: str | None = None) -> dict[str, Any]:

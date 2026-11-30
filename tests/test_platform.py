@@ -1187,7 +1187,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                                                  "desk_usb_reset", "desk_recover_subsystem",
                                                  "desk_music_control", "desk_music_library",
                                                  "desk_pair_begin", "desk_pair_usb", "desk_pair_status", "desk_upload_files", "desk_delete_resource",
-                                                 "desk_create_role_example", "desk_check_role", "desk_install_role", "desk_select_role", "desk_role_preview", "desk_list_actions", "desk_play_action", "desk_action_status", "desk_set_role_base",
+                                                 "desk_create_role_example", "desk_pack_role", "desk_check_role", "desk_install_role", "desk_select_role", "desk_role_preview", "desk_list_actions", "desk_play_action", "desk_action_status", "desk_set_role_base",
                                                  "desk_list_roles", "desk_list_role_sources", "desk_wait_touch", "desk_show_image", "desk_clear_image",
                                                  "desk_set_brightness", "desk_calibrate_touch", "desk_cancel_touch_calibration",
                                                  "desk_enable_codex_notifications", "desk_disable_codex_notifications",

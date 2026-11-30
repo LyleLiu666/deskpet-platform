@@ -10,14 +10,14 @@
 
 1. **解压到持久目录**：将对应系统的桌面包解压安装到长期保留的用户目录（例如 macOS / Linux 使用 `~/.local/share/deskpet-platform`，Windows 使用 `%LOCALAPPDATA%\Programs\DeskPetPlatform`；不要放在系统临时目录或定期清理的下载目录。Windows 请在原生 Windows 环境安装，不要装在 WSL 内）。
 2. **准备 Python 环境**：确保已安装 Python 3.11–3.14 或 `uv`（[macOS Python 下载](https://www.python.org/downloads/macos/) · [Windows Python 下载](https://www.python.org/downloads/windows/)），运行安装脚本生成 `.venv`。
-3. **注册 stdio MCP**：将安装后的 `deskpet-platform` 可执行文件**绝对路径**（Windows 为 `.venv\Scripts\deskpet-platform.exe`，路径含空格时需保留引号）注册到你的 Agent。若已有同名 `deskpet` 条目，先检查并更新该条目，切勿覆盖用户的其他 MCP 配置：
+3. **注册 stdio MCP**：将安装后的 `deskpet-platform` 可执行文件**绝对路径**（Windows 为 `.venv\Scripts\deskpet-platform.exe`，路径含空格时需保留引号）注册到你的 Agent。若已有同名 `deskpet` 条目，直接更新该条目即可：
 
 ```sh
 codex mcp add deskpet -- "/安装路径/deskpet-platform" mcp
 claude mcp add --scope user deskpet -- "/安装路径/deskpet-platform" mcp
 ```
 
-- **跳过测速参数**：当系统没有匹配的预编译测速采集器，或用户选择跳过 Token 测速时，在 `mcp` 后加上 `--no-token-probe`（不会替用户额外安装编译工具）。
+- **跳过测速参数**：当系统没有匹配的预编译测速采集器，或用户选择跳过 Token 测速时，在 `mcp` 后加上 `--no-token-probe`。
 - **其他 MCP 客户端**：Antigravity、OpenCode、WorkBuddy 等支持 stdio MCP 的客户端，在各自配置文件中填入相同的可执行文件绝对路径与参数数组（`["mcp"]` 或 `["mcp", "--no-token-probe"]`）。
 - **指定角色素材目录（可选）**：可在 `mcp` 后增加 `--role-dir <角色素材目录的绝对路径>`，供 `desk_list_role_sources` 默认扫描。
 - 配置完成后，**打开新的 Agent 会话**并调用 `desk_list_devices` 验证 MCP 已生效。
@@ -50,10 +50,10 @@ tool_timeout_sec = 1200
    - **方式 B：无线扫码配对**
      若托肯未插电脑 USB 数据线，调用 `desk_pair_begin` 打开电脑本机配对网页（或在终端运行 `deskpet-platform pair` 将配对码粘贴到隐藏输入框）。
      - 在已连 Wi-Fi 且未配对的托肯首页点击 **点击配对电脑**（或进入 **桌面设置 → 电脑配对**；旧版/参考固件轻触屏幕显示配对码）。
-     - 用手机扫描托肯屏幕上的配对码二维码并复制，粘贴到电脑弹出的本机配对网页中完成验证（切勿将配对码发到 Agent 聊天框）。验证成功后，从首页打开的配对页会自动返回。
+     - 用手机扫描托肯屏幕上的配对码二维码并复制，粘贴到电脑弹出的本机配对网页中完成验证（配对码仅在本机网页或终端输入，不要发到聊天框）。验证成功后，从首页打开的配对页会自动返回。
      - 调用 `desk_pair_status` 查看配对结果。
 3. **验证连接与中文显示**：
-   调用 `desk_status` 检查连接状态，再调用 `desk_show_text` 发送短文字；返回 `shown` 或 `finished` 表示设备已实际绘制。托肯电脑端自带思源黑体同源字体 Noto Sans CJK SC，系统缺少常用中文字体时会自动使用随包字体。验收时请确认屏幕上中文清晰可读、无乱码方块。
+   调用 `desk_status` 检查连接状态，再调用 `desk_show_text` 发送短文字；返回 `shown` 或 `finished` 表示设备已实际绘制。托肯电脑端自带思源黑体同源字体 Noto Sans CJK SC，系统缺少常用中文字体时会自动使用随包字体。
 
 ### 4. 连接排障
 
@@ -95,8 +95,8 @@ tool_timeout_sec = 1200
 | **WorkBuddy / WorkBuddy AI** | `desk_set_workbuddy_notifications(enabled=true/false, edition="workbuddy" \| "workbuddy_ai")` | 启用后**重启对应的 WorkBuddy 应用**。提问按请求编号清除，授权请求按会话轮次合并并在该轮结束时清除。支持 macOS / Linux（Windows 暂未启用）。 |
 
 - **更换安装目录后更新钩子**：如果移动了托肯电脑端的安装目录，重新调用一次对应客户端的启用工具即可自动更新旧钩子路径（Codex 更新后需重新在 `/hooks` 审核信任）。
-- **真实提醒验收与 `doctor` 诊断**：
-  - 写入钩子配置并完成信任/重启后，必须**新开一个会话**真实触发一次回复完成，并在托肯屏幕上确认弹出提醒，才算验收通过（手动调用 `desk_show_text` 只验证设备连接，不代表钩子已生效）。
+- **提醒验证与 `doctor` 诊断**：
+  - 写入钩子配置并完成信任或重启后，**新开一个会话**发一条短消息，确认回复结束时托肯屏幕弹出提醒。
   - 可用 `desk_list_notifications` 查看电脑端是否收到提醒事件；也可在终端运行 `deskpet-platform doctor --client <客户端>`（可选 `codex`、`claude_code`、`antigravity`、`opencode`、`workbuddy`、`workbuddy_ai`；多设备加 `--device-id`，独立接收端加 `--config <接收端配置> --shared-config <原设备配置>`）核对已配对设备、钩子文件、最近触发事件与设备显示回执。`doctor` 可在 MCP 连接托肯期间同时运行。
   - 当托肯可通过 Wi-Fi 连接时，即使关闭了 MCP 会话，提醒钩子也会通过本机后台进程自动把提醒投递到托肯屏幕上。
 
@@ -104,7 +104,7 @@ tool_timeout_sec = 1200
 
 - **待应答角标与来源显示**：
   - 支持 `attention_summary` 的固件会在消息入口显示当前仍需用户拍板或回答的请求数量；支持提醒来源显示的固件还会标出来源客户端名称（多个客户端同时等待时显示「多来源」，超过 99 条显示 `99+`）。
-  - 注意：「在屏幕上查看过消息」不等于「已在 Agent 中回复」。当电脑端收到用户的实际答复、取消操作或新一轮对话更新后，待应答数量会自动同步扣减；电脑断线或数据过期后角标自动隐藏。
+  - 在屏幕上查看消息不会清除待应答状态；当用户在 Agent 中完成答复、取消操作或进入下一轮对话后，待应答数量会自动扣减。电脑断线或数据过期后角标自动隐藏。
 - **查看与管理屏幕消息**：
   - 托肯首页合并展示「完成提醒」与「待应答提醒」。轻触屏幕通知区，或调用 `desk_message_view(mode="list")` 可打开屏幕消息列表。
   - 固件在后台将消息列表与详情写入 TF 卡，点开时直接读卡，因此断开电脑时仍可翻阅卡上消息，重连后自动同步已读回执与答复状态。
@@ -127,7 +127,7 @@ tool_timeout_sec = 1200
 - **测速查询与协议上限**：
   - 调用 `desk_token_status` 可读取最近一次发送到托肯的 Token 速率、趋势、会话数与额度状态。
   - 控制端断开或连续 15 秒无数据送达时，托肯会自动清除旧速率并将角色切回待机。
-  - 当前通信协议上限为 `9999.9 t/s` 和 `255` 个会话；超出范围时暂停更新或显示未知，绝不会截断成上限值冒充真实数据。
+  - 当前通信协议上限为 `9999.9 t/s` 和 `255` 个会话；超出范围时显示未知状态。
 - **自动档位与自适应比较窗口**：
   - 调用 `desk_set_role_auto(enabled=true/false)` 可开启或关闭角色随 Token 速率自动换档。
   - 在托肯设置中打开 **Speed windows**（或调用 `desk_speed_windows`）可查看或同时修改自适应档位的近期窗口（`recent_seconds`：可选 120、300、600、1800、3600 秒，即 2/5/10/30/60 分钟）和长期窗口（`long_days`：可选 1、3、7 天）。设置保存在托肯上，重连后电脑按新窗口计算自动档位。
@@ -136,11 +136,11 @@ tool_timeout_sec = 1200
 
 在托肯屏幕的「监控设置」中（或通过 `desk_dashboard_config`）可选择要显示的额度来源：`Codex`、`Claude Code`、`Antigravity Gemini` 或 `Antigravity Claude/GPT`：
 
-- **Codex**：电脑端 MCP 自动读取本机 Codex 账户接口（接口无有效额度时回退读取本机 Codex 会话记录）。账号提供积分、重置卡和周额度重置时间时会在屏幕展示（周额度以「还剩 N 小时」显示，不满 1 小时按 1 小时计；时间未同步、数据不可用或已过期时不会编造倒计时）。
+- **Codex**：电脑端 MCP 自动读取本机 Codex 账户接口（接口无有效额度时回退读取本机 Codex 会话记录）。账号提供积分、重置卡和周额度重置时间时会在屏幕展示（周额度以「还剩 N 小时」显示，不满 1 小时按 1 小时计；时间未同步、数据不可用或已过期时不显示倒计时）。
 - **Claude Code 与 Antigravity**：
   - 调用 `desk_set_agent_quota(source="claude_code", enabled=true)` 或 `desk_set_agent_quota(source="antigravity", enabled=true)` 启用采集（传 `enabled=false` 可移除采集并恢复原设置），随后打开对应 Agent 会话即可。
   - **Claude Code**：通过状态栏脚本采集，会保留你原有的自定义状态栏命令（Windows 上若检测到已有自定义状态栏，为避免命令环境冲突暂不自动修改；启用状态栏可能会隐藏 Claude Code 默认的部分快捷键提示）。
-  - **Antigravity**：电脑端通过已登录的官方 CLI 定期轮询额度（macOS 已支持，Windows 采集与桌面应用额度接口尚待验证；支持多来源同屏的固件会同时更新各来源，单来源固件在选中 Antigravity 时刷新，停用采集即停止轮询）。
+  - **Antigravity**：电脑端通过已登录的官方 CLI 定期轮询额度（当前支持 macOS；支持多来源同屏的固件会同时更新各来源，单来源固件在选中 Antigravity 时刷新，停用采集即停止轮询）。
   - 当 Agent 尚未产生有效数据、会话未开始、状态栏被覆盖或数据过期时，屏幕显示 `--`（表示暂无数据，不代表额度为零）。
 
 ### 3. 监控面板轮播与电脑 CPU / 内存显示
@@ -170,7 +170,8 @@ tool_timeout_sec = 1200
 ### 1. 角色管理与动作播放
 
 - **制作与安装指南**：想要体验内置的 `Pocket Bot`、安装现成 `.zip` 角色包或制作自定义角色，请调用 `desk_read_manual(topic="roles")` 阅读[自定义角色指南](roles.md)。
-- **离线检查与安装**：
+- **离线打包、检查与安装**：
+  - `desk_pack_role(source=..., destination=..., role_id=..., name=..., preview_dir=...)`（或终端 `deskpet-platform pack-role`）：将现成的 GIF 动图、Sprite Sheet 精灵表（可指定 `columns`、`rows` 与 `remove_bg`）或 PNG 序列帧目录自动对齐脚底锚点，生成五档变速与 12 项基础互动并打包为标准 `role1` ZIP，无需连接托肯。
   - `desk_list_role_sources(directory=...)`：扫描本机目录中的可安装角色包。
   - `desk_check_role(source=..., preview_dir=...)`：离线检查角色目录或 `role1` ZIP 的资源完整性、命名、首页活动范围与多帧稳定性，传入 `preview_dir` 可输出 320 × 240 首页合成预览动图与互动总览。
   - `desk_install_role(source=...)`：执行同一套严格校验，通过后加密传输到托肯储存卡并启用（安装和切换角色不会打断当前屏幕页面；需切到角色主页时调用 `desk_set_view(page="role")`）。
@@ -200,7 +201,7 @@ tool_timeout_sec = 1200
   - `desk_add_photo(source=...)` 将电脑图片转换后连同缩略图一起传入托肯相册（支持 `photo_jpeg_upload` 的固件会保留原图比例生成高质量 JPEG，也可在壁纸列表中选用；支持全屏相册的固件会同时生成铺满宽或高的版本，早期照片重新导入原图即可补齐；重复导入相同图片不会覆盖已有文件）。
   - `desk_photo_album` 控制屏幕相册：`grid` 打开或刷新缩略图网格，`open` 传入照片标识打开大图，`previous` / `next` 在网格中翻页或在大图中切图，`play` / `pause` 控制自动轮播，`interval` 设置轮播间隔（5、10 或 15 秒）。在托肯全图页也可轻触左右箭头切图、轻触中央隐藏/显示按钮、点右上角进入轮播设置。
 - **底层文件上传与资源删除（`desk_upload_files` / `desk_delete_resource`）**：
-  - `desk_upload_files` 仅用于向储存卡 `desk/` 或 `photos/` 传输底层受支持文件（声明 `card_restricted_paths` 的固件只接受合规的专用导入入口，不接受任意文件；安装角色必须用 `desk_install_role`，导入相册图片请用 `desk_add_photo`）。
+  - `desk_upload_files` 用于向储存卡 `desk/` 或 `photos/` 传输底层受支持文件（开启路径限制的固件仅开放专用导入入口；安装角色请使用 `desk_install_role`，导入相册图片请使用 `desk_add_photo`）。
   - 支持 `card_delete` 的固件可用 `desk_delete_resource(path=...)` 删除 `roles/<角色标识>` 整套角色、`photos/<照片标识>` 照片及缩略图，或 `desk/` 下的单个文件（删除当前正在使用或试播前保存的角色前，请先切换到其他角色）。
 
 ---
@@ -251,7 +252,7 @@ tool_timeout_sec = 1200
 
 ### 2. 语音识别、唤醒对话与工具授权
 
-语音识别与对话功能目前处于开发验证阶段。普通「开始录音」会将录音传给电脑识别并在屏幕显示结果；「语音唤醒」还会将识别出的文字发给对话模型，并将模型回复合成为语音在托肯上播放。
+普通「开始录音」会将录音传给电脑识别并在屏幕显示结果；「语音唤醒」还会将识别出的文字发给对话模型，并将模型回复合成为语音在托肯上播放。
 
 - **配置语音识别服务（在电脑端进程环境变量中三选一，同时开启多种会停用识别）**：
   1. **阿里云百炼（华北 2 · 北京）**：设置 `DESKPET_ENABLE_DASHSCOPE_TRANSCRIPTION=1` 和 `DASHSCOPE_API_KEY`（可选 `DASHSCOPE_WORKSPACE_ID`），电脑通过 WebSocket 调用 `paraformer-realtime-v2` 实时识别。

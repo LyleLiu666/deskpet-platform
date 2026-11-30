@@ -107,6 +107,17 @@ def main():
     service = commands.add_parser("receiver-service", help="持续更新独立设备的数据和提醒")
     service.add_argument("--shared-config", type=Path, required=True, help="原设备配置，用于共享提醒和额度")
     service.add_argument("--token-probe", type=Path, help="AgentSpeedProbe 程序路径")
+    pack = commands.add_parser("pack-role", help="将 GIF 动图、精灵表或 PNG 序列帧目录自动对齐锚点并打包为 role1 ZIP")
+    pack.add_argument("--source", type=Path, required=True, help="GIF 动图、Sprite Sheet 图片或 PNG 序列帧目录路径")
+    pack.add_argument("--output", type=Path, required=True, help="输出的 .zip 角色包文件路径")
+    pack.add_argument("--id", required=True, dest="role_id", help="角色 ID（以 user- 开头，如 user-cream-cat）")
+    pack.add_argument("--name", required=True, help="图鉴显示名称（如 奶油小猫）")
+    pack.add_argument("--background", type=Path, help="可选：自定义背景图片路径")
+    pack.add_argument("--columns", type=int, default=1, help="精灵表列数（默认 1）")
+    pack.add_argument("--rows", type=int, default=1, help="精灵表行数（默认 1）")
+    pack.add_argument("--frame-duration-ms", type=int, default=140, help="默认单帧时长毫秒（默认 140）")
+    pack.add_argument("--remove-bg", action="store_true", help="按四角像素自动抠除纯色背景")
+    pack.add_argument("--preview-dir", type=Path, help="可选：输出 320x240 首页合成预览图的目录路径")
     args = parser.parse_args()
     args.config = args.config.expanduser().resolve()
     if args.command == "codex-hook":
@@ -180,6 +191,20 @@ def main():
         elif args.command == "receiver-add-usb":
             from .receiver_setup import add_usb_receiver
             result = asyncio.run(add_usb_receiver(args.config,args.port,args.expected_identity,args.credentials_file))
+        elif args.command == "pack-role":
+            from .role_packer import pack_role
+            result = pack_role(
+                args.source.expanduser().resolve(),
+                args.output.expanduser().resolve(),
+                role_id=args.role_id,
+                name=args.name,
+                background=args.background.expanduser().resolve() if args.background else None,
+                columns=args.columns,
+                rows=args.rows,
+                frame_duration_ms=args.frame_duration_ms,
+                remove_bg=args.remove_bg,
+                preview_dir=args.preview_dir.expanduser().resolve() if args.preview_dir else None,
+            )
         else:
             if args.command == "pair" and not sys.stdin.isatty():
                 parser.exit(2, "请在本机交互式终端输入配对码。\n")

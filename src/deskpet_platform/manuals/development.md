@@ -20,7 +20,7 @@ asyncio.run(main())
 ```
 
 - **连接生命周期**：`Client` 在进入 `async with` 上下文时自动完成局域网 UDP 发现、双向认证和 `P1` 协议握手，退出上下文时释放连接。长期运行的自定义程序需定期发送心跳并在断线后重建会话（内置的 MCP 进程与 `service` 常驻服务已自动封装心跳与重连）。
-- **多台托肯管理**：配对了多台设备时，先通过 `DeviceRegistry(DEFAULT_CONFIG).list()` 获取设备列表，再用列表中的 `id` 调用 `DeviceRegistry(DEFAULT_CONFIG).get(id)` 取得对应 `DeviceConfig` 并传给各自的 `Client`。每台设备各自独立持有连接；支持持久 UUID 的设备在握手时必须与本机保存的 UUID 一致（旧固件尚无 UUID 时暂用 `mac:` 标识，电脑端不会伪造 UUID）。
+- **多台托肯管理**：配对了多台设备时，先通过 `DeviceRegistry(DEFAULT_CONFIG).list()` 获取设备列表，再用列表中的 `id` 调用 `DeviceRegistry(DEFAULT_CONFIG).get(id)` 取得对应 `DeviceConfig` 并传给各自的 `Client`。每台设备各自独立持有连接；支持持久 UUID 的设备在握手时校验本机保存的 UUID，尚无 UUID 的旧固件使用 `mac:` 前缀标识。
 - **协议通道层（`Channel`）**：命令在同一连接内串行执行，通过 `epoch`、`seq` 和 `boot` 匹配回执，超时后自动断开重连。带有写卡等副作用的命令若在连接中断时结果不明，由上层调用方结合设备状态决定恢复策略。
 
 ## 常用 SDK 接口与 MCP 资源

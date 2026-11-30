@@ -27,7 +27,7 @@ src/deskpet_platform/manuals/operations.md。
 看一眼屏幕）每次只让我做一件事，不要抛内部参数名或术语。
 保留我现有的 Agent 设置、其他已配对设备和储存卡数据。Windows 请在原生 Windows
 环境安装，不要装在 WSL 内。涉及 Wi-Fi 密码、配对码和密钥时，只让我在手机或本机
-弹出的网页/终端里输入，绝不要让我发到聊天框里。
+弹出的网页/终端里输入，不要让我发到聊天框里。
 
 1. 下载与安装：
    使用我指定的版本；若未指定，打开 https://github.com/LyleLiu666/deskpet-platform/releases?q=prerelease%3Atrue ，
@@ -44,7 +44,7 @@ src/deskpet_platform/manuals/operations.md。
    把生成的 deskpet-platform 绝对路径（Windows 带 .exe）以 stdio MCP 注册到当前
    Agent：有兼容自带采集器且我不跳过测速时传 mcp；若当前系统没有对应预编译采集器
    （如 Intel Mac、非 glibc Linux、Windows ARM）或我选择跳过测速，传
-   mcp --no-token-probe（不要让我装 Swift/.NET SDK 去编译采集器）。
+   mcp --no-token-probe。
    Codex 请按操作手册把该 MCP 的 tool_timeout_sec 设为 1200。
    如果当前对话还读不到刚注册的 MCP，请清楚告诉我怎么新开一个对话继续第 2 步。
 
@@ -76,17 +76,16 @@ src/deskpet_platform/manuals/operations.md。
    按返回结果用大白话告诉我需要配合的操作（例如 Codex 进 /hooks 或设置里的 Hooks
    信任刚加的托肯条目；Antigravity 先开新会话验证，未加载时再重启；OpenCode / WorkBuddy
    重启客户端）。
-   若当前系统或客户端暂不支持提醒钩子，直接说明原因，不要强行调用报错。
+   若当前系统或客户端暂不支持提醒钩子，直接告知即可。
 
 4. 屏幕与测速验收：
-   - 若已开启当前 Agent 的提醒：请我新开一个对话随便发句短消息等回复结束，让钩子真实
+   - 若已开启当前 Agent 的提醒：请我新开一个对话随便发句短消息等回复结束，让钩子
      触发一次；再帮我用 desk_list_notifications（当前客户端在支持列表内时也可跑
      deskpet-platform doctor --client <客户端>）核对完成事件与设备显示回执，并请我
-     看一眼托肯屏幕，确认跳出了清晰可读、没有方块乱码的中文提醒（手动发文字只算测连接，
-     不算钩子验收；待答复提醒等以后实际遇到提问时再看）。若提示设备 busy，提醒我关掉
+     看一眼托肯屏幕，确认弹出了清晰可读的中文提醒。若提示设备 busy，提醒我关掉
      占用连接的其他会话。
    - 若当前环境不支持提醒钩子：用 desk_show_text 发一句中文测试文字，请我确认屏幕上
-     中文显示正常、没有乱码方块。
+     中文显示正常。
    - 若启用了测速：调用 desk_token_status 确认测速状态正常。
    - 顺手看一下 desk_status：如果储存卡上还没有装过角色，告诉我可以一句话先装一个
      Pocket Bot 示例角色动起来；如果我想看额度，按操作手册配置并教我在托肯「监控设置」切换。
@@ -104,7 +103,9 @@ src/deskpet_platform/manuals/operations.md。
   > 帮我生成内置的 Pocket Bot 示例角色并装到托肯上，装好后在托肯屏幕上打开「角色图鉴」试播一下。
 - **已有现成的角色 `.zip` 包**（无需 Agent 具备生图能力）：
   > 帮我检查一下下载目录里的「小企鹅.zip」角色包是否符合规范，确认没问题后装到我的托肯上，并在「角色图鉴」里确认能找到它。
-- **想定制全新的专属角色**（**需你使用的 Agent 具备生图能力 / 接入生图工具**；若 Agent 无生图能力，你也可以自己准备好透明 PNG 序列帧交给它打包）：
+- **手头有现成的 GIF 动图、精灵表或 PNG 序列帧**（无需 Agent 具备生图能力，也可用终端 `deskpet-platform pack-role` 一键转换）：
+  > 请用 `desk_pack_role` 把我桌面上的 `~/Desktop/pixel-cat.gif` 自动对齐锚点、打包成名为「像素小猫」（ID `user-pixel-cat`）的 role1 角色包，先导出 320 × 240 首页合成预览图给我确认，没问题再装到托肯上。
+- **想定制全新的专属角色**（**需你使用的 Agent 具备生图能力 / 接入生图工具**）：
   > 请先调用 `desk_read_manual(topic="roles")` 阅读自定义角色指南。帮我制作一只「奶油色小猫」角色（或参考我附上的图片）：平时乖巧眨眼，随打字速度加快从慢走变成开心奔跑，点击屏幕时挥爪，任务完成时跳起来庆祝。请先生成角色造型与基础循环动作，用 `desk_check_role` 导出电脑上的 320 × 240 首页合成预览图给我确认；等我满意后再补齐全部动作并安装到托肯上。
 
 更多对话示例、画布尺寸与防抖验收要求见[自定义角色指南](src/deskpet_platform/manuals/roles.md)（Agent 也可直接调用 `desk_read_manual(topic="roles")` 读取）。
@@ -142,7 +143,7 @@ src/deskpet_platform/manuals/operations.md。
   ```
   安装完成后，程序位于目录内的 `.venv\Scripts\deskpet-platform.exe`。
 
-- **Linux**（终端；USB 配对与实机连接仍待验证）：
+- **Linux**（终端）：
   - 已安装 `uv` 时直接运行：
     ```sh
     UV_PROJECT_ENVIRONMENT="$PWD/.venv" uv sync --locked --no-editable --python ">=3.11,<3.15"
@@ -201,4 +202,4 @@ claude mcp add --scope user deskpet -- "/绝对路径/.venv/bin/deskpet-platform
 ## 许可证与致谢
 
 - **DeskPet 许可证**：DeskPet 自有软件采用 [PolyForm Noncommercial 1.0.0](LICENSE) 许可证，允许非商业用途的使用、修改和分发；商业使用需另行获得授权。随附的客户端图标沿用[各自的许可证](src/deskpet_platform/assets/agent_icons/LICENSE)。
-- **Agent Speed 致谢**：桌面包使用 [Agent Speed 1.8.0](https://github.com/zoefix/agent-speed/releases/tag/v1.8.0) 的 `AgentSpeedProbe` 进行实时 Token 测速。基于 Swift 实现的 Python 移植版仍在验证中，并保留原项目的 MIT 许可证和版权声明。感谢原项目作者的工作。
+- **Agent Speed 致谢**：桌面包内置 [Agent Speed 1.8.0](https://github.com/zoefix/agent-speed/releases/tag/v1.8.0) 的 `AgentSpeedProbe` 进行实时 Token 测速，遵循原项目的 MIT 许可证。感谢原项目作者的工作。

@@ -1,6 +1,6 @@
-# ES3C35P 可选 P1 能力（协议评审稿）
+# ES3C35P 扩展 P1 协议说明
 
-此文供电脑端与固件共同评审。切页、相册控制和 P1 公共字段沿用现有协议。下文的扩展能力握手、音乐、诊断、电池和板载助手消息是拟新增或扩展的接口，验收通过后由固件在握手中逐项声明。电脑端只对能力值为 1 的设备开放对应入口。
+本文档定义 ES3C35P 在 P1 协议上的扩展能力握手、音乐、诊断、电池和板载助手消息。切页、相册控制和 P1 公共字段沿用现有协议；固件在握手中按实际支持情况声明能力位，电脑端对能力值为 `1` 的设备开放对应入口。
 
 ## 消息格式与握手容量（1024 / 1152 字节边界）
 
@@ -47,7 +47,7 @@ P1,{"epoch":"demo","seq":4,"boot":4,"view":"photo","playing":true,"interval_seco
 | `system_restart` | `system_restart`，可选布尔字段 `confirm`。声明 `assistant_onboard` 的设备接收 Base 语音请求时还带当前录音编号 `ticket` | `desk_restart` 省略 `confirm`，板端有界收尾并返回 `{"status":"accepted"}`。语音工具固定传 `confirm: true`，`confirm_pending` 仅表示已请求屏上确认。板端须收到实际点按才重启 |
 | `maintenance_restart_confirm` | 配对加密连接中的 `maintenance_restart_confirm`，仅含公共报文字段 | `desk_restart(confirm=true)` 优先使用此能力，返回 `{"status":"confirm_pending"}`。设备显示电脑端请求及 15 秒时限，单独确认后重启。未配对链路返回 `encrypted_link_required` |
 | `device_settings` | `device_settings`。查询无业务字段。临时调整时传当前录音编号 `ticket`，以及 `volume`（0–100）和 `brightness`（10–100）中的至少一个 | 返回当前 `volume` 和 `brightness`。语音调整仅对当前会话生效 |
-| `music_control` | `music_control`，`action` 取 `status`、`play`、`pause`、`stop`、`prev`、`next` 或 `shuffle`。`play` 可带相对路径 `path` | 返回操作后的 `state`（`playing`、`paused`、`stopped`）、`path`、`title`、`position_ms`、`volume`（0–100）和 `shuffled`。空曲库时 `path`、`title` 为 `null`。查询以外的失败回包不得报告成功 |
+| `music_control` | `music_control`，`action` 取 `status`、`play`、`pause`、`stop`、`prev`、`next` 或 `shuffle`。`play` 可带相对路径 `path` | 返回操作后的 `state`（`playing`、`paused`、`stopped`）、`path`、`title`、`position_ms`、`volume`（0–100）和 `shuffled`。空曲库时 `path`、`title` 为 `null` |
 | `music_library` | `music_list`、`music_delete` | 见下节。导入须同时声明 `card_transfer`，复用已有上传及文件校验回执 |
 | `capture_media_tools` | 带 `ticket` 的 `music_control` 或 `photo_album` | 只接受当前语音对话的执行端和已授权的工具。需要延后开始时返回 `queued:true`，音乐同时返回 `target_path` |
 | `capture_voice_role` | 配对连接中的 `capture_role_view` 和 `capture_role_play` | 以当前语音 `ticket` 校验执行方和 `play_role_action` 授权。在从工作台进入的语音页确认角色已呈现后播放动作 |
@@ -59,9 +59,9 @@ P1,{"epoch":"demo","seq":4,"boot":4,"view":"photo","playing":true,"interval_seco
 
 收到 `device_restarting` 表示板端已进入有界的重启收尾窗口。握手、能力、状态、诊断和已受理的传输及角色动作回执仍可查询，重复请求重启返回 `busy`。新的操作请求会被拒绝。设备重新上线后可查询状态，再决定是否重新发起操作。
 
-收到 `low_battery_readonly` 表示低电保护已暂停新的 TF 卡写入。状态和素材列表仍可查询。电脑端保留消息同步状态，下一轮同步时再尝试写入和确认。已受理的后台上传若因低电收尾超时而取消，`card_fetch_status` 会在关闭连接和清理临时文件后返回同一个错误。清理失败仍返回 `card_transfer_failed`，并附 `card_cancel_close` 或 `card_cancel_cleanup`。ES3C35P 当前仅在诊断固件中验证该保护。
+收到 `low_battery_readonly` 表示低电保护已暂停新的 TF 卡写入。状态和素材列表仍可查询。电脑端保留消息同步状态，下一轮同步时再尝试写入和确认。已受理的后台上传若因低电收尾超时而取消，`card_fetch_status` 会在关闭连接和清理临时文件后返回同一个错误。清理失败仍返回 `card_transfer_failed`，并附 `card_cancel_close` 或 `card_cancel_cleanup`。
 
-低电降载期间，`music_control` 的 `play`、`prev` 和 `next` 返回 `low_battery`，已有播放停止。状态查询与曲库读取继续可用。解除保护后由用户重新发起播放。该行为当前用于 ES3C35P 诊断固件。
+低电降载期间，`music_control` 的 `play`、`prev` 和 `next` 返回 `low_battery`，已有播放停止。状态查询与曲库读取继续可用。解除保护后由用户重新发起播放。
 
 诊断摘要有可选的 `crash_pc` 和 `crash_lr`，分别为有效的崩溃指令地址和返回地址，采用无符号 32 位整数。可选的 `last_subsystem` 记录本次启动后最近一次完成的子系统操作，包含 `target` 和 `status`。状态取 `busy`、`failed`、`recovered` 或 `reconnecting`。Wi-Fi 的 `reconnecting` 表示已开始重连，连接结果仍由网络状态确认。安全模式可只提供 `device_info` 摘要。
 
@@ -71,7 +71,7 @@ P1,{"epoch":"demo","seq":4,"boot":4,"view":"photo","playing":true,"interval_seco
 
 助手固件可返回 `diagnostics.wake`。其中 `enabled` 表示开关已开启，`listening` 表示当前正在监听，两者均为布尔值。`detections` 和 `blocks` 为本次启动后的无符号 32 位计数，分别记录唤醒检测次数和读到的 10 毫秒音频块数。
 
-ES3C35P 当前上报滤波后的电池端电压。采样尚未稳定，或连续 6 秒没有有效读数时，`mv` 为 `null`。由于供电状态尚无独立证据，`power` 为 `unknown`，`percent` 为 `null`，`low` 为 `false`。电脑端 `desk_status` 按能力位展示摘要。
+ES3C35P 上报滤波后的电池端电压。采样尚未稳定，或连续 6 秒没有有效读数时，`mv` 为 `null`。未接入充放电状态检测时，`power` 为 `unknown`，`percent` 为 `null`，`low` 为 `false`。电脑端 `desk_status` 按能力位展示摘要。
 
 ## 电脑端语音失败回执
 

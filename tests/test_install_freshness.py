@@ -50,7 +50,7 @@ class InstallFreshnessTests(unittest.TestCase):
                 license_file = metadata.removesuffix("METADATA") + "licenses/LICENSE"
                 self.assertEqual(archive.read(license_file), (ROOT / "LICENSE").read_bytes())
                 expected = ["manuals/operations.md", "manuals/development.md", "manuals/roles.md",
-                            "role_example.py", "opencode_plugin.js",
+                            "role_example.py", "role_packer.py", "opencode_plugin.js",
                             "assets/agent_icons/LICENSE"]
                 expected.extend("assets/agent_icons/" + icon + ".png" for icon in
                                 ("antigravity", "chatgpt", "claudecode", "opencode", "workbuddy"))
