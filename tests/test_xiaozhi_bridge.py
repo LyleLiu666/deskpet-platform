@@ -163,3 +163,95 @@ class BridgeAdapters(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(recognizing.wait(), 2)
                 await ws.close()
                 await asyncio.wait_for(disconnected.wait(), 2)
+
+    async def test_next_model_request_remembers_tool_even_if_interrupted(self):
+        for window in ("rpc", "generating", "speaking", "completed"):
+            with self.subTest(window=window):
+                entered = asyncio.Event()
+                never = asyncio.Event()
+                requests = []
+                async def rpc(*args, **kwargs):
+                    if window == "rpc":
+                        entered.set()
+                        await never.wait()
+                    return {"content": "played"}
+
+                class PausedStream(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        yield event({"content": "已切换。"})
+                        entered.set()
+                        await never.wait()
+
+                def event(delta, finish=None):
+                    return ("data: " + json.dumps({"choices": [{"delta": delta, "finish_reason": finish}]})
+                            + "\n\n").encode()
+
+                def model(request):
+                    messages = json.loads(request.content)["messages"]
+                    requests.append(messages)
+                    if len(requests) == 1:
+                        call = {"index": 0, "id": "track", "function": {"name": "music_control", "arguments": "{}"}}
+                        return httpx.Response(200, content=event({"tool_calls": [call]}, "tool_calls"))
+                    if len(requests) == 2 and window == "generating":
+                        return httpx.Response(200, stream=PausedStream())
+                    return httpx.Response(200, content=event({"content": "已切换。"}, "stop"))
+
+                async def speak(client, queue):
+                    while await queue.get() is not None:
+                        pass
+                    if window == "speaking" and len(requests) == 2:
+                        entered.set()
+                        await never.wait()
+
+                client_factory = httpx.AsyncClient
+                def client(**options):
+                    return client_factory(transport=httpx.MockTransport(model), **options)
+                service = Service.load("chat", {"url": "http://test/chat", "model": "test"})
+                session = Session(None, {"chat": service}, {}, {})
+                session.tools = [{"type": "function", "function": {"name": "music_control"}}]
+                session.send = AsyncMock()
+                session.transcribe = AsyncMock(side_effect=["下一首", "刚才做了什么"])
+                session.speak = speak
+                session.rpc = AsyncMock(side_effect=rpc)
+                with patch("deskpet_platform.xiaozhi_bridge.httpx.AsyncClient", side_effect=client):
+                    session.turn = asyncio.create_task(session.respond(b"audio"))
+                    if window != "completed":
+                        await asyncio.wait_for(entered.wait(), 2)
+                        await session.cancel()
+                    else:
+                        await session.turn
+                    await session.respond(b"audio")
+                previous = requests[-1][1:-1]
+                self.assertEqual(previous[0]["content"], "下一首")
+                self.assertEqual(previous[1]["tool_calls"][0]["id"], previous[2]["tool_call_id"])
+                receipt = json.loads(previous[2]["content"])
+                self.assertEqual(receipt, {"status": "result_unknown"} if window == "rpc" else {"content": "played"})
+                if window != "rpc":
+                    self.assertEqual(previous[3]["content"], "已切换。")
+                session.rpc.assert_awaited_once()
+
+    async def test_history_evicts_whole_turns(self):
+        session = Session(None, {}, {}, {})
+        session.send = AsyncMock()
+        session.speak = AsyncMock()
+        session.transcribe = AsyncMock(side_effect=[str(i) for i in range(8)])
+        requests = []
+
+        async def chat(client, messages, phrases):
+            requests.append(list(messages[1:]))
+            call_id = messages[-1]["content"]
+            messages.extend([
+                {"role": "assistant", "tool_calls": [{"id": call_id}]},
+                {"role": "tool", "tool_call_id": call_id, "content": "ok"},
+                {"role": "assistant", "content": "完成"},
+            ])
+
+        session.chat = chat
+        for _ in range(8):
+            await session.respond(b"audio")
+        retained = requests[-1][:-1]
+        self.assertEqual([m["content"] for m in retained if m["role"] == "user"], list("123456"))
+        for i in range(0, len(retained), 4):
+            user, call, receipt, reply = retained[i:i+4]
+            self.assertEqual([m["role"] for m in (user, call, receipt, reply)], ["user","assistant","tool","assistant"])
+            self.assertEqual(call["tool_calls"][0]["id"], receipt["tool_call_id"])
