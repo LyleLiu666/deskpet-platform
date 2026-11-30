@@ -1,7 +1,6 @@
 """Local Xiaozhi v1 gateway. Run with python -m deskpet_platform.xiaozhi_bridge --help."""
 import argparse
 import asyncio
-from collections import deque
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 import hmac
@@ -17,7 +16,7 @@ import httpx
 
 from .transcription import (MAX_PCM_BYTES, DashScopeTranscription, TranscriptionError,
                             transcribe_dashscope_pcm, transcribe_pcm)
-from .voice_agent import ChatBackend, MAX_CONTEXT_BYTES, MAX_REPLY_BYTES, MAX_TOOL_ROUNDS, _first_sentence
+from .voice_agent import ChatBackend, MAX_REPLY_BYTES, MAX_TOOL_ROUNDS, _first_sentence, fit_chat_context
 
 RATE = 24000
 SAMPLES = RATE * 60 // 1000
@@ -139,9 +138,10 @@ class Session:
         self.ws = ws
         self.services = services
         self.id = secrets.token_hex(12)
-        self.persona = persona
         self.preferences = preferences
-        self.history = deque(maxlen=6)  # Evict whole user turns, including paired tool calls and receipts.
+        names = {key: persona.get(key, "") for key in ("user_name", "device_name", "active_role_name")}
+        self.messages = [{"role": "system", "content": SYSTEM_RULES + "\n" + persona.get("prompt", "") +
+                          "\n" + json.dumps(names, ensure_ascii=False)}]
         self.pending = {}
         self.sequence = 0
         self.tools = []
@@ -153,7 +153,7 @@ class Session:
     async def send(self, kind, **fields):
         await self.ws.send_json({"type": kind, "session_id": self.id, **fields})
 
-    async def rpc(self, method, **params):
+    async def rpc(self, method, *, receipt=None, **params):
         self.sequence += 1
         key = self.sequence
         future = asyncio.get_running_loop().create_future()
@@ -164,6 +164,9 @@ class Session:
                 return await future
         finally:
             self.pending.pop(key, None)
+            # A queued abort can cancel the waiter after handle() has received the result.
+            if receipt is not None and future.done() and not future.cancelled() and future.exception() is None:
+                receipt["content"] = json.dumps(future.result(), ensure_ascii=False)
 
     async def discover(self):
         await self.rpc("initialize", protocolVersion="2024-11-05", capabilities={},
@@ -247,26 +250,12 @@ class Session:
                 return
             if self.discovery:
                 await asyncio.shield(self.discovery)
-            prompt = self.persona.get("prompt", "")
-            names = {key: self.persona.get(key, "") for key in ("user_name", "device_name", "active_role_name")}
-            messages = [{"role": "system", "content": SYSTEM_RULES + "\n" + prompt + "\n" +
-                         json.dumps(names, ensure_ascii=False)}]
-            for turn in self.history:
-                messages.extend(turn)
-            turn_start = len(messages)
-            messages.append({"role": "user", "content": transcript})
+            self.messages.append({"role": "user", "content": transcript})
             phrases = asyncio.Queue(maxsize=4)
-            try:
-                async with httpx.AsyncClient(timeout=45, trust_env=False) as client, asyncio.TaskGroup() as tasks:
-                    tasks.create_task(self.speak(client, phrases))
-                    await self.chat(client, messages, phrases)
-                    await phrases.put(None)
-            finally:
-                self.history.append(messages[turn_start:])
-                while len(self.history) > 1:
-                    if len(json.dumps(list(self.history), ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES:
-                        break
-                    self.history.popleft()
+            async with httpx.AsyncClient(timeout=45, trust_env=False) as client, asyncio.TaskGroup() as tasks:
+                tasks.create_task(self.speak(client, phrases))
+                await self.chat(client, self.messages, phrases)
+                await phrases.put(None)
             await self.send("tts", state="stop")
         except asyncio.CancelledError:
             raise
@@ -276,11 +265,12 @@ class Session:
 
     async def chat(self, client, messages, phrases):
         service = self.services["chat"]
-        reply = ""
+        reply_bytes = 0
         tail = ""
         allowed = {entry["function"]["name"] for entry in self.tools}
         seen_calls = set()
         for round_index in range(MAX_TOOL_ROUNDS + 1):
+            fit_chat_context(messages, max_turns=7)  # Current turn and at most six earlier turns.
             payload = {"model": self.model("chat"), "messages": messages, "stream": True, "max_tokens": 1024}
             if self.tools:
                 payload.update(tools=self.tools, parallel_tool_calls=False)
@@ -310,19 +300,19 @@ class Session:
                             messages.append(assistant)
                             assistant["content"] = ""
                         assistant["content"] += piece
-                    reply += piece
+                    reply_bytes += len(piece.encode())
                     tail += piece
-                    if len(reply.encode()) > MAX_REPLY_BYTES:
+                    if reply_bytes > MAX_REPLY_BYTES:
                         raise ValueError("reply too long")
                     while phrase := speech_phrase(tail):
                         await phrases.put(phrase)
                         tail = tail.lstrip()[len(phrase):]
             if finish == "stop" and not calls:
+                if not (assistant["content"] or "").strip():
+                    raise ValueError("empty reply")
                 if tail.strip():
                     await phrases.put(tail.strip())
-                if not reply.strip():
-                    raise ValueError("empty reply")
-                return reply
+                return
             if finish != "tool_calls" or not calls:
                 raise ValueError("incomplete chat stream")
             if round_index == MAX_TOOL_ROUNDS:
@@ -342,8 +332,7 @@ class Session:
             # Sending and receiving the receipt straddle a cancellation point.
             receipt = {"role": "tool", "tool_call_id": call_id, "content": '{"status":"result_unknown"}'}
             messages.append(receipt)
-            result = await self.rpc("tools/call", name=name, arguments=args)
-            receipt["content"] = json.dumps(result, ensure_ascii=False)
+            await self.rpc("tools/call", receipt=receipt, name=name, arguments=args)
         raise ValueError("tool round limit")
 
     async def speak(self, client, phrases):

@@ -369,6 +369,25 @@ def _first_sentence(text):
     return None
 
 
+def fit_chat_context(messages, *, max_turns=None):
+    """Keep the system message and current turn. Evict older user turns as units."""
+    try:
+        sizes = [len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 2 for message in messages]
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raise AgentError("model_invalid_response") from None
+
+    total = sum(sizes)
+    turns = [i for i, message in enumerate(messages) if message["role"] == "user"]
+    first = 0
+    while total > MAX_CONTEXT_BYTES or (max_turns is not None and len(turns) - first > max_turns):
+        if first + 1 >= len(turns):
+            raise AgentError("context_limit_reached")
+        total -= sum(sizes[turns[first]:turns[first + 1]])
+        first += 1
+    if first:
+        del messages[turns[0]:turns[first]]
+
+
 class VoiceAgent:
     """One conversation; tool dispatch uses only the supplied authorized registry."""
 
@@ -499,31 +518,9 @@ class VoiceAgent:
         self.messages.append({'role': 'assistant', 'content': content})
         return AgentResult(text=content, events=tuple(self._events))
 
-    def _fit_context(self):
-        try:
-            # Two bytes per entry account for the JSON list delimiters and separators.
-            sizes = [len(json.dumps(message, ensure_ascii=False).encode('utf-8')) + 2
-                     for message in self.messages]
-        except (TypeError, ValueError, UnicodeError, RecursionError):
-            raise AgentError('model_invalid_response') from None
-        context_bytes = sum(sizes)
-        if context_bytes <= MAX_CONTEXT_BYTES:
-            return
-
-        first_turn = 1
-        for boundary in range(2, len(self.messages)):
-            if self.messages[boundary]['role'] != 'user':
-                continue
-            context_bytes -= sum(sizes[first_turn:boundary])
-            if context_bytes <= MAX_CONTEXT_BYTES:
-                del self.messages[1:boundary]
-                return
-            first_turn = boundary
-        raise AgentError('context_limit_reached')
-
     async def _advance(self, *, on_first_phrase=None):
         for _ in range(MAX_TOOL_ROUNDS):
-            self._fit_context()
+            fit_chat_context(self.messages)
             stream = (on_first_phrase is not None and not self.tools and not self._events and
                       getattr(self.backend, 'supports_first_phrase', False) is True)
             options = {'on_first_phrase': on_first_phrase} if stream else {}

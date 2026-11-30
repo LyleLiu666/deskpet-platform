@@ -3,7 +3,7 @@ import io
 import json
 import httpx
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import av
 from aiohttp import WSServerHandshakeError, WSMsgType, web
@@ -165,16 +165,16 @@ class BridgeAdapters(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(disconnected.wait(), 2)
 
     async def test_next_model_request_remembers_tool_even_if_interrupted(self):
-        for window in ("rpc", "generating", "speaking", "completed"):
+        for window in ("rpc", "receipt_received", "generating", "speaking", "completed"):
             with self.subTest(window=window):
                 entered = asyncio.Event()
                 never = asyncio.Event()
                 requests = []
-                async def rpc(*args, **kwargs):
-                    if window == "rpc":
-                        entered.set()
-                        await never.wait()
-                    return {"content": "played"}
+                sent_calls = asyncio.Queue()
+
+                async def send(kind, **fields):
+                    if kind == "mcp":
+                        sent_calls.put_nowait(fields["payload"])
 
                 class PausedStream(httpx.AsyncByteStream):
                     async def __aiter__(self):
@@ -209,14 +209,20 @@ class BridgeAdapters(unittest.IsolatedAsyncioTestCase):
                 service = Service.load("chat", {"url": "http://test/chat", "model": "test"})
                 session = Session(None, {"chat": service}, {}, {})
                 session.tools = [{"type": "function", "function": {"name": "music_control"}}]
-                session.send = AsyncMock()
+                session.send = send
                 session.transcribe = AsyncMock(side_effect=["下一首", "刚才做了什么"])
                 session.speak = speak
-                session.rpc = AsyncMock(side_effect=rpc)
                 with patch("deskpet_platform.xiaozhi_bridge.httpx.AsyncClient", side_effect=client):
                     session.turn = asyncio.create_task(session.respond(b"audio"))
+                    call = await asyncio.wait_for(sent_calls.get(), 2)
+                    if window != "rpc":
+                        result = {"id": call["id"], "result": {"content": "played"}}
+                        message = Mock(type=WSMsgType.TEXT)
+                        message.json.return_value = {"type": "mcp", "payload": result}
+                        await session.handle(message)
                     if window != "completed":
-                        await asyncio.wait_for(entered.wait(), 2)
+                        if window not in ("rpc", "receipt_received"):
+                            await asyncio.wait_for(entered.wait(), 2)
                         await session.cancel()
                     else:
                         await session.turn
@@ -226,32 +232,86 @@ class BridgeAdapters(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(previous[1]["tool_calls"][0]["id"], previous[2]["tool_call_id"])
                 receipt = json.loads(previous[2]["content"])
                 self.assertEqual(receipt, {"status": "result_unknown"} if window == "rpc" else {"content": "played"})
-                if window != "rpc":
+                if window not in ("rpc", "receipt_received"):
                     self.assertEqual(previous[3]["content"], "已切换。")
-                session.rpc.assert_awaited_once()
+                self.assertTrue(sent_calls.empty())
 
     async def test_history_evicts_whole_turns(self):
-        session = Session(None, {}, {}, {})
+        service = Service.load("chat", {"url": "http://test/chat", "model": "test"})
+        session = Session(None, {"chat": service}, {}, {})
+        session.tools = [{"type": "function", "function": {"name": "open_page"}}]
+        session.rpc = AsyncMock(return_value={"status": "ok"})
         session.send = AsyncMock()
         session.speak = AsyncMock()
         session.transcribe = AsyncMock(side_effect=[str(i) for i in range(8)])
         requests = []
 
-        async def chat(client, messages, phrases):
-            requests.append(list(messages[1:]))
-            call_id = messages[-1]["content"]
-            messages.extend([
-                {"role": "assistant", "tool_calls": [{"id": call_id}]},
-                {"role": "tool", "tool_call_id": call_id, "content": "ok"},
-                {"role": "assistant", "content": "完成"},
-            ])
+        def model(request):
+            messages = json.loads(request.content)["messages"]
+            if messages[-1]["role"] == "user":
+                requests.append(messages[1:])
+                call = {"index": 0, "id": messages[-1]["content"], "function": {"name": "open_page", "arguments": "{}"}}
+                choice = {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+            else:
+                choice = {"delta": {"content": "完成。"}, "finish_reason": "stop"}
+            return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n")
 
-        session.chat = chat
-        for _ in range(8):
-            await session.respond(b"audio")
+        client_factory = httpx.AsyncClient
+        def client(**options):
+            return client_factory(transport=httpx.MockTransport(model), **options)
+        with patch("deskpet_platform.xiaozhi_bridge.httpx.AsyncClient", side_effect=client):
+            for _ in range(8):
+                await session.respond(b"audio")
         retained = requests[-1][:-1]
         self.assertEqual([m["content"] for m in retained if m["role"] == "user"], list("123456"))
         for i in range(0, len(retained), 4):
             user, call, receipt, reply = retained[i:i+4]
             self.assertEqual([m["role"] for m in (user, call, receipt, reply)], ["user","assistant","tool","assistant"])
             self.assertEqual(call["tool_calls"][0]["id"], receipt["tool_call_id"])
+
+    async def test_context_budget_applies_before_every_provider_request(self):
+        service = Service.load("chat", {"url": "http://test/chat", "model": "test"})
+        session = Session(None, {"chat": service}, {}, {})
+        session.tools = [{"type": "function", "function": {"name": "open_page"}}]
+        session.rpc = AsyncMock(return_value={"content": "ok"})
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "old" * 100},
+                    {"role": "assistant", "content": "old reply"}, {"role": "user", "content": "new"}]
+        sent = []
+
+        def completion(request):
+            sent.append(json.loads(request.content)["messages"])
+            if len(sent) == 1:
+                call = {"id": "one", "index": 0, "function": {"name": "open_page", "arguments": "{}"}}
+                choice = {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+            else:
+                choice = {"delta": {"content": "Done."}, "finish_reason": "stop"}
+            return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n")
+
+        budget = len(json.dumps(messages, ensure_ascii=False).encode())
+        with patch("deskpet_platform.voice_agent.MAX_CONTEXT_BYTES", budget):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(completion)) as client:
+                await session.chat(client, messages, asyncio.Queue())
+        self.assertEqual([len(m) for m in sent], [4, 4])
+        self.assertEqual([m["role"] for m in sent[1]], ["system", "user", "assistant", "tool"])
+        self.assertTrue(all(len(json.dumps(m, ensure_ascii=False).encode()) <= budget for m in sent))
+
+    async def test_tool_preamble_does_not_count_as_the_final_answer(self):
+        service = Service.load("chat", {"url": "http://test/chat", "model": "test"})
+        session = Session(None, {"chat": service}, {}, {})
+        session.tools = [{"type": "function", "function": {"name": "status"}}]
+        session.rpc = AsyncMock(return_value={})
+
+        def model(request):
+            messages = json.loads(request.content)["messages"]
+            if messages[-1]["role"] == "user":
+                call = {"index": 0, "id": "one", "function": {"name": "status", "arguments": "{}"}}
+                choice = {"delta": {"content": "我查一下。", "tool_calls": [call]}, "finish_reason": "tool_calls"}
+            else:
+                choice = {"delta": {}, "finish_reason": "stop"}
+            return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n")
+
+        messages = [{"role": "user", "content": "查一下状态"}]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(model)) as client:
+            with self.assertRaisesRegex(ValueError, "empty reply"):
+                await session.chat(client, messages, asyncio.Queue())
+        session.rpc.assert_awaited_once()
