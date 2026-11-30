@@ -14,7 +14,8 @@ import av
 from aiohttp import WSMsgType, web
 import httpx
 
-from .transcription import MAX_PCM_BYTES, DashScopeTranscription, transcribe_dashscope_pcm, transcribe_pcm
+from .transcription import (MAX_PCM_BYTES, DashScopeTranscription, TranscriptionError,
+                            transcribe_dashscope_pcm, transcribe_pcm)
 from .voice_agent import ChatBackend, MAX_REPLY_BYTES, MAX_TOOL_ROUNDS, _first_sentence
 
 RATE = 24000
@@ -89,7 +90,10 @@ class Service:
         return cls(url, key, model, config.get("voice", ""), api, config.get("workspace", ""))
 
     def headers(self):
-        return {"Authorization": "Bearer " + self.token, "Accept-Encoding": "identity"}
+        headers = {"Accept-Encoding": "identity"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        return headers
 
 
 def speech_phrase(text):
@@ -214,16 +218,30 @@ class Session:
             self.turn = asyncio.create_task(self.respond(bytes(self.pcm)))
             self.pcm.clear()
 
+    async def transcribe(self, pcm):
+        if not pcm:
+            return ""
+        asr = self.services["asr"]
+        if asr.api == "dashscope":
+            try:
+                return await transcribe_dashscope_pcm(pcm, DashScopeTranscription(asr.token, asr.workspace),
+                                                      model=self.model("asr") or "paraformer-realtime-v2")
+            except TranscriptionError as error:
+                if error.args == ("no_speech",):
+                    return ""
+                raise
+        return await transcribe_pcm(pcm, api_key=asr.token, model=self.model("asr"), endpoint=asr.url)
+
     async def respond(self, pcm):
         try:
-            asr = self.services["asr"]
-            if asr.api == "dashscope":
-                transcript = await transcribe_dashscope_pcm(pcm, DashScopeTranscription(asr.token, asr.workspace),
-                                                           model=self.model("asr") or "paraformer-realtime-v2")
-            else:
-                transcript = await transcribe_pcm(pcm, api_key=asr.token, model=self.model("asr"), endpoint=asr.url)
+            transcript = (await self.transcribe(pcm)).strip()
             await self.send("stt", text=transcript)
             if not self.dialogue:
+                return
+            if not transcript:
+                # The v1 device resumes listening on tts:stop after entering tts:start.
+                await self.send("tts", state="start")
+                await self.send("tts", state="stop")
                 return
             if self.discovery:
                 await asyncio.shield(self.discovery)
@@ -250,7 +268,8 @@ class Session:
         reply = ""
         tail = ""
         allowed = {entry["function"]["name"] for entry in self.tools}
-        for _ in range(MAX_TOOL_ROUNDS + 1):
+        seen_calls = set()
+        for round_index in range(MAX_TOOL_ROUNDS + 1):
             payload = {"model": self.model("chat"), "messages": messages, "stream": True, "max_tokens": 1024}
             if self.tools:
                 payload.update(tools=self.tools, parallel_tool_calls=False)
@@ -291,14 +310,20 @@ class Session:
                 return reply
             if finish != "tool_calls" or not calls:
                 raise ValueError("incomplete chat stream")
-            messages.append({"role": "assistant", "content": content or None, "tool_calls": list(calls.values())})
-            for call in calls.values():
-                name = call["function"]["name"]
-                args = json.loads(call["function"]["arguments"])
-                if name not in allowed or not isinstance(args, dict):
-                    raise ValueError("invalid device tool call")
-                result = await self.rpc("tools/call", name=name, arguments=args)
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
+            if round_index == MAX_TOOL_ROUNDS:
+                raise ValueError("tool round limit")
+            if len(calls) != 1:
+                raise ValueError("expected one device call")
+            call, = calls.values()
+            call_id = call["id"]
+            name = call["function"]["name"]
+            args = json.loads(call["function"]["arguments"])
+            if not call_id or call_id in seen_calls or name not in allowed or not isinstance(args, dict):
+                raise ValueError("invalid device tool call")
+            seen_calls.add(call_id)
+            messages.append({"role": "assistant", "content": content or None, "tool_calls": [call]})
+            result = await self.rpc("tools/call", name=name, arguments=args)
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": json.dumps(result, ensure_ascii=False)})
         raise ValueError("tool round limit")
 
     async def speak(self, client, phrases):

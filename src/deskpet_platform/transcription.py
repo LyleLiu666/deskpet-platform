@@ -197,11 +197,16 @@ async def transcribe_pcm(pcm: bytes, *, api_key: str, model: str,
     """Send 24 kHz mono signed 16-bit PCM and return bounded recognized text."""
     if not isinstance(pcm, bytes) or not pcm or len(pcm) > MAX_PCM_BYTES or len(pcm) % 2:
         raise ValueError("invalid PCM")
-    if not (isinstance(api_key, str) and 0 < len(api_key) <= 512 and all(33 <= ord(c) <= 126 for c in api_key)):
+    if (not isinstance(api_key, str) or len(api_key) > 512 or
+            any(not 33 <= ord(c) <= 126 for c in api_key) or (not api_key and endpoint == _ENDPOINT)):
         raise ValueError("invalid API key")
     if not (isinstance(model, str) and 0 < len(model) <= 128 and model.isprintable() and
             (endpoint != _ENDPOINT or _valid_model(model))):
         raise ValueError("invalid model")
+
+    headers = {"Accept-Encoding": "identity"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     wav = io.BytesIO()
     with wave.open(wav, "wb") as output:
@@ -214,7 +219,7 @@ async def transcribe_pcm(pcm: bytes, *, api_key: str, model: str,
                                      trust_env=False) as client:
             async with client.stream(
                 "POST", endpoint,
-                headers={"Authorization": f"Bearer {api_key}", "Accept-Encoding": "identity"},
+                headers=headers,
                 data={"model": model}, files={"file": ("speech.wav", wav.getvalue(), "audio/wav")},
             ) as response:
                 if response.status_code != 200:
