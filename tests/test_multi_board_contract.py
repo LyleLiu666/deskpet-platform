@@ -28,7 +28,7 @@ class MultiBoardContractTests(unittest.IsolatedAsyncioTestCase):
         reply = {"battery": {"mv": 4100, "percent": 100, "power": "unknown", "low": True}}
         self.assertNotIn("battery", status_view(reply, {}))
         self.assertEqual(status_view(reply, capability)["battery"],
-                         {"mv": 4100, "percent": None, "power": "unknown", "low": False})
+                         {"mv": 4100, "percent": 100, "power": "unknown", "low": False})
         reply["battery"] = {"mv": True, "percent": False, "power": {"raw": "invalid"}, "low": 1}
         self.assertEqual(status_view(reply, capability)["battery"],
                          {"mv": None, "percent": None, "power": "unknown", "low": False})

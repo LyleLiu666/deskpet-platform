@@ -2556,10 +2556,11 @@ def battery_view(value):
     power = value.get("power")
     mv = value.get("mv")
     percent = value.get("percent")
+    estimate_allowed = power in ("unknown", "battery", "external_full")
     if power not in ("battery", "charging", "external_full"):
         power = "unknown"
     valid_mv = type(mv) is int and 0 < mv <= 6000
-    valid_percent = type(percent) is int and 0 <= percent <= 100 and valid_mv and power == "battery"
+    valid_percent = type(percent) is int and 0 <= percent <= 100 and valid_mv and estimate_allowed
     return {
         "mv": mv if valid_mv else None,
         "percent": percent if valid_percent else None,

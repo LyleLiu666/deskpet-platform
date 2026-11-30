@@ -957,7 +957,7 @@ class CaptureServiceTests(unittest.IsolatedAsyncioTestCase):
                                      {'status': 'unknown', 'reason': code})
             self.assertEqual(old.voice_device_settings.await_count, 2)
             self.assertEqual(await session.voice_battery_status(),
-                             {'status': 'ok', 'battery': {'mv': 3980, 'percent': None, 'power': 'unknown', 'low': False}})
+                             {'status': 'ok', 'battery': {'mv': 3980, 'percent': 90, 'power': 'unknown', 'low': False}})
             session.client = new
             self.assertEqual(await session.voice_restart(), {'status': 'not_connected'})
             self.assertEqual(await session.voice_device_settings(volume=25, brightness=None), {'status': 'not_connected'})
