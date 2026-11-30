@@ -1,0 +1,20 @@
+{
+  "board": "esp32-2432s028",
+  "chip": "esp32",
+  "chip_id": 0,
+  "flash_bytes": 4194304,
+  "bootloader_offset": 4096,
+  "allow_unmarked_app": true,
+  "partition_sha256": "9802f3e727b22df3adbaff6b92f93c0bd07fc8b35c7332a90ef13bb57f058f8a",
+  "partition_id": "be0098-4m-single-v1",
+  "ota_strategy": "single_app",
+  "preserve_regions": ["nvs", "spiffs"],
+  "profiles": {"be0098-core": ["core"]},
+  "partitions": {
+    "nvs": [1, 2, 36864, 20480],
+    "otadata": [1, 0, 57344, 8192],
+    "app0": [0, 16, 65536, 2621440],
+    "spiffs": [1, 130, 2686976, 1507328]
+  },
+  "build_files": {"bootloader": "bootloader.bin", "partition_table": "partitions.bin", "app": "firmware.bin"}
+}

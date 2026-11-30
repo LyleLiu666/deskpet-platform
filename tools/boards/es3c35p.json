@@ -1,0 +1,91 @@
+{
+  "screen": [480, 320],
+  "board": "es3c35p",
+  "chip": "esp32s3",
+  "chip_id": 9,
+  "flash_bytes": 16777216,
+  "bootloader_offset": 0,
+  "allow_unmarked_app": true,
+  "partition_sha256": "8c4ade4ff86f9dd6cb2cd7b7b6d449e1ae38fd5a415633127911923f76a45a21",
+  "partition_id": "es3c35p-5m-ota-v1",
+  "ota_strategy": "dual_ota",
+  "preserve_regions": [
+    "nvs",
+    "wifi_profiles",
+    "ffat",
+    "coredump"
+  ],
+  "profiles": {
+    "es3c35p-video-burst": [
+      "core",
+      "audio_output",
+      "role_video",
+      "role_burst_audio",
+      "media_player",
+      "voice_io"
+    ],
+    "es3c35p-core": [
+      "core",
+      "audio_output"
+    ],
+    "es3c35p-assistant": [
+      "core",
+      "audio_output",
+      "role_video",
+      "role_burst_audio",
+      "media_player",
+      "voice_io",
+      "assistant"
+    ]
+  },
+  "partitions": {
+    "nvs": [
+      1,
+      2,
+      36864,
+      20480
+    ],
+    "otadata": [
+      1,
+      0,
+      57344,
+      8192
+    ],
+    "app0": [
+      0,
+      16,
+      65536,
+      5242880
+    ],
+    "app1": [
+      0,
+      17,
+      5308416,
+      5242880
+    ],
+    "ffat": [
+      1,
+      129,
+      10551296,
+      6160384
+    ],
+    "coredump": [
+      1,
+      3,
+      16711680,
+      49152
+    ],
+    "wifi_profiles": [
+      1,
+      2,
+      16760832,
+      16384
+    ]
+  },
+  "build_files": {
+    "bootloader": "bootloader/bootloader.bin",
+    "partition_table": "partition_table/partition-table.bin",
+    "otadata": "ota_data_initial.bin",
+    "app": "es3c35p_media.bin"
+  }
+}

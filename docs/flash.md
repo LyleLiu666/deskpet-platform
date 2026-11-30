@@ -1,12 +1,27 @@
 # 兼容开发板与 USB 刷机说明
 
-托肯（DeskPet）当前固件面向 **ESP32-2432S028 双 USB 版** 开发板（经典 ESP32 芯片、4 MiB Flash、ST7789 屏幕控制器、XPT2046 电阻触摸控制器）。同系列开发板存在不同屏幕驱动与引脚版本，购买或刷机前请先核对以下硬件引脚定义：
+托肯（DeskPet）当前支持以下三款开发板：
+
+| 板型代号 | 硬件规格 | 支持的构建档位（Profile） |
+| --- | --- | --- |
+| **ESP32-2432S028 (`esp32-2432s028` / BE0098)** | 经典 ESP32、4 MiB Flash、2.8" 320×240 ST7789 SPI + XPT2046 电阻触摸 | `be0098-core` |
+| **LCDWiki ES3C35P (`es3c35p`)** | ESP32-S3（16 MiB Flash + 8 MiB Octal PSRAM）、3.5" 480×320 ST7796 + FT6336G 电容触摸 + ES8311 | `es3c35p-core`、`es3c35p-video-burst`、`es3c35p-assistant` |
+| **LCDWiki ES3C28P (`es3c28p`)** | ESP32-S3（16 MiB Flash + 8 MiB Octal PSRAM）、2.8" 320×240 ILI9341V + FT6336G 电容触摸 + ES8311 | `es3c28p-core`、`es3c28p-video-burst`、`es3c28p-assistant` |
+
+其中 **ESP32-2432S028 双 USB 版** 同系列存在不同屏幕驱动与引脚版本，购买或刷机前请先核对以下硬件引脚定义：
 
 | 信号 | GPIO 引脚 |
 | --- | --- |
 | 屏幕 SPI（SCK / MISO / MOSI / CS） | 14 / 12 / 13 / 15 |
 | 屏幕 DC / 背光（BL） | 2 / 21 |
 | 触摸中断（IRQ） | 36 |
+
+> **推荐统一刷机工具**：
+> 本仓库提供多板型感知的统一刷机与回滚工具 `tools/flash/flash_tool.py`（板型规格定义在 `tools/boards/*.json`），支持自动识别芯片与分区表、同分区表双 S3 板型防误刷校验、双 OTA 槽（`es3c35p` / `es3c28p`）运行槽保护及一键回滚：
+> - **识别设备**：`uv run python tools/flash/flash_tool.py --config device.json identify --port PORT --bundle firmware-upgrade.zip`（未配对设备可加 `--offline`）
+> - **升级固件**：`uv run python tools/flash/flash_tool.py --config device.json upgrade --port PORT --bundle firmware-upgrade.zip --confirm BOARD_MAC`（离线刷写同分区表的 `es3c35p` / `es3c28p` 时需额外加上 `--board BOARD --confirm-board BOARD`）
+> - **回退上一槽/上一版**：`uv run python tools/flash/flash_tool.py --config device.json rollback --port PORT --confirm BOARD_MAC`
+> - **空白板首刷**：`uv run python tools/flash/flash_tool.py factory --offline --port PORT --board BOARD --confirm-board BOARD --bundle firmware-factory.zip --confirm BOARD_MAC`
 
 ---
 
