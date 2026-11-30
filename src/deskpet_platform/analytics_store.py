@@ -399,7 +399,7 @@ class AnalyticsStore:
             self.record_quota(0, observed, project_quota("codex", now=observed, codex=reading))
 
     def record_quota(self, source, observed_at, projected):
-        if source not in range(4) or not 1577836800 <= observed_at <= 4102444799:
+        if source not in range(len(SOURCES)) or not 1577836800 <= observed_at <= 4102444799:
             return
         windows = projected.get("quotas", [])
         if not windows:
