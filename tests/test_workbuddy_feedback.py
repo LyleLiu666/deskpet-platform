@@ -53,6 +53,35 @@ class WorkBuddyFeedbackTests(unittest.TestCase):
                          [("workbuddy", "example")] * 3)
         self.assertNotIn(b"private transcript", self.store.path.read_bytes())
 
+    def test_both_editions_open_the_originating_app_on_each_receiver(self):
+        receiver = NotificationStore(self.root / "receiver.sqlite3", source=self.store)
+        with patch("deskpet_platform.desktop_launch.sys.platform", "darwin"):
+            for edition, bundle in (("workbuddy", "com.workbuddy.workbuddy"),
+                                    ("workbuddy_ai", "com.workbuddy.workbuddy-ai")):
+                event = {"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                         "session_id": edition, "generation_id": "generation"}
+                self.assertTrue(workbuddy_feedback.deliver(self.store, event, edition=edition))
+                receiver.sync()
+                for inbox in (self.store, receiver):
+                    records, _ = inbox.legacy_message_snapshot(0, 0, include_session_open=True)
+                    row = records[0]
+                    self.assertTrue(row.get("open_session"))
+                    self.assertEqual(inbox.pending_session_launch_args(row["id"], int(row["created_at"])),
+                                     ("-b", bundle))
+                    cached = inbox.cache_records(active_only=True)[0]
+                    self.assertEqual(inbox.cached_notification_launch_args(cached["cache_id"]), ("-b", bundle))
+
+    def test_pre_upgrade_question_uses_the_edition_with_the_session_file(self):
+        self.store.add_agent_event("workbuddy", "old-session", "ask", "response", "Question")
+        row, = self.store.cache_records(active_only=True)
+        with patch("deskpet_platform.desktop_launch.sys.platform", "darwin"):
+            for folder, expected in ((".workbuddy-ai", ("-b", "com.workbuddy.workbuddy-ai")),
+                                     (".workbuddy", None)):
+                project = self.root / folder / "projects" / "example"
+                project.mkdir(parents=True)
+                (project / "old-session.jsonl").touch()
+                self.assertEqual(self.store.cached_notification_launch_args(row["cache_id"]), expected)
+
     def test_question_results_clear_only_the_matching_pending_event(self):
         event = {"hook_event_name": "PreToolUse", "session_id": "session", "tool_name": "AskUserQuestion",
                  "call_id": "call-1", "tool_input": {"questions": [{"question": "private prompt"}]}}

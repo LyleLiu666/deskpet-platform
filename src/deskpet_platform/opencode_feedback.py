@@ -11,6 +11,8 @@ import shlex
 import stat
 import tempfile
 
+from .desktop_launch import terminal_host
+
 
 COMMAND_MARKER = b"/* DESKPET_COMMAND */ []"
 PREVIOUS_PLUGIN_SHA256 = "0f4e225d4198dca74c915b802692c86e65f3bce169527b1b3ca822ebcdf06577"
@@ -170,4 +172,5 @@ def deliver(store, event):
     title = event.get("title")
     if not isinstance(title, str) or not title.strip() or not title.isprintable():
         title = default
-    return bool(store.add_agent_event("opencode", session, f"{prefix}-{identity}", category, title))
+    return bool(store.add_agent_event("opencode", session, f"{prefix}-{identity}", category, title,
+                                      launch_host=terminal_host("opencode") if category == "response" else None))

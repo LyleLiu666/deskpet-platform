@@ -136,6 +136,9 @@ class TestNotificationCache(unittest.IsolatedAsyncioTestCase):
         self.store.add_agent_event("codex", "unresolved-id", "turn", "completed", "No local thread id")
         self.store.add_agent_event("antigravity", "local-chat", "turn", "completed", "Antigravity completion")
         self.store.add_agent_event("antigravity", "local-chat", "question", "response", "Antigravity question")
+        for source in ("claude_code", "opencode", "workbuddy"):
+            self.store.add_agent_event(source, thread, "ask", "response", "Question",
+                                       launch_host="workbuddy" if source == "workbuddy" else None)
         self.channel.capabilities.update(agent_local_inbox=1, agent_inbox_read=1,
                                          cache_feedback_dismissal=1, open_session=1)
         with patch("deskpet_platform.desktop_launch.sys.platform", "darwin"):
@@ -144,7 +147,7 @@ class TestNotificationCache(unittest.IsolatedAsyncioTestCase):
         for record in self.store.cache_records(active_only=True):
             self.assertEqual(rows[record["cache_id"]].get("open_session", False),
                              (record["source"] == "codex" and record["session"] == thread) or
-                             record["source"] == "antigravity")
+                             record["source"] == "antigravity" or record["category"] == "response")
 
     async def asyncSetUp(self):
         directory = tempfile.TemporaryDirectory()

@@ -305,7 +305,8 @@ class NotificationCache:
             item, bitmap, detail, pixels = _prepare(record, finished_gray=finished_gray,
                                                     feedback_dismissal=feedback_dismissal)
             session = record.get("session", record.get("completion_session"))
-            if desktop_sessions and notification_launch_args(record["source"], session):
+            if desktop_sessions and not record["resolved"] and notification_launch_args(
+                    record["source"], session, record["category"], record.get("launch_host")):
                 item["open_session"] = True
             rendered.append((item, bitmap, detail, pixels))
         return rendered

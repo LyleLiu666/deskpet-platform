@@ -18,6 +18,17 @@ class ClaudeFeedbackTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.store = NotificationStore(self.root / "notifications.sqlite3")
 
+    def test_question_reopens_its_terminal_after_the_hook_exits(self):
+        event = {"hook_event_name": "PreToolUse", "session_id": "session", "tool_name": "AskUserQuestion",
+                 "tool_use_id": "ask", "tool_input": {"questions": [{"question": "Pick one"}]}}
+        with patch("sys.platform", "darwin"):
+            with patch.dict("os.environ", {"TERM_PROGRAM": "iTerm.app"}, clear=True):
+                self.assertTrue(claude_feedback.deliver(self.store, event))
+            row, = self.store.cache_records(active_only=True)
+            self.assertEqual(self.store.cached_notification_launch_args(row["cache_id"]), ("-b", "com.googlecode.iterm2"))
+            self.assertTrue(claude_feedback.deliver(self.store, {**event, "hook_event_name": "PostToolUse"}))
+            self.assertIsNone(self.store.cached_notification_launch_args(row["cache_id"]))
+
     def test_old_stop_event_uses_the_same_sessions_assistant_identity(self):
         transcript = self.root / "claude/projects/project/session.jsonl"
         transcript.parent.mkdir(parents=True)

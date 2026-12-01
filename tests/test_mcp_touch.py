@@ -50,22 +50,24 @@ class TouchTests(unittest.IsolatedAsyncioTestCase):
             with (patch("deskpet_platform.desktop_launch.sys.platform", "darwin"),
                   patch("deskpet_platform.desktop_launch.subprocess.run") as launch):
                 await board.refresh_messages()
-                self.assertIn([[active, created[active]]],
+                buttons = [[other, created[other]], [active, created[active]]]
+                self.assertIn(buttons,
                               [request.get("rows") for request in wire.requests])
                 records, _ = notifications.legacy_message_snapshot(0, 0, include_session_open=True)
                 for ticket, identity, when, expected in (
                     (1, active, created[active], True),
                     (2, active, created[active] + 1, False),
                     (3, old, created[old], False),
-                    (4, other, created[other], False),
+                    (4, other, created[other], True),
                 ):
                     wire.pending = {"id": identity, "created": when, "ticket": ticket}
                     await board.refresh_message_session_open(client, records)
-                    self.assertEqual(wire.requests[-2]["rows"], [[active, created[active]]])
+                    self.assertEqual(wire.requests[-2]["rows"], buttons)
                     self.assertEqual(wire.requests[-1]["ticket"], ticket)
                     self.assertEqual(wire.requests[-1]["accepted"], expected)
-                launch.assert_called_once()
-                self.assertEqual(launch.call_args.args[0], ["/usr/bin/open", f"codex://threads/{thread}"])
+                self.assertEqual([call.args[0] for call in launch.call_args_list],
+                                 [["/usr/bin/open", f"codex://threads/{thread}"],
+                                  ["/usr/bin/open", "-b", "com.google.antigravity"]])
 
                 launch.reset_mock()
                 wire.blocked_read = active

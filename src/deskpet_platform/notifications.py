@@ -206,6 +206,12 @@ class NotificationStore:
                     db.execute("BEGIN IMMEDIATE")
                     if db.execute(context_schema).fetchone() is None:
                         db.execute("ALTER TABLE notifications ADD COLUMN workspace_context TEXT")
+            host_schema = "SELECT 1 FROM pragma_table_info('notifications') WHERE name='launch_host'"
+            if db.execute(host_schema).fetchone() is None:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute(host_schema).fetchone() is None:
+                        db.execute("ALTER TABLE notifications ADD COLUMN launch_host TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS notification_resolutions (
                 source TEXT NOT NULL, session TEXT NOT NULL, event_id TEXT NOT NULL, resolved REAL NOT NULL,
                 PRIMARY KEY(source,session,event_id))""")
@@ -247,14 +253,14 @@ class NotificationStore:
             if through > after:
                 if initial_history and after == 0:
                     db.execute("""INSERT OR IGNORE INTO main.notifications
-                        (source,session,turn,title,created,category,parent_turn,resolved,response_group,shown,seen,dismissed,action_pending,workspace,workspace_context)
-                        SELECT source,session,turn,title,created,category,parent_turn,resolved,response_group,?,seen,dismissed,0,workspace,workspace_context
+                        (source,session,turn,title,created,category,parent_turn,resolved,response_group,shown,seen,dismissed,action_pending,workspace,workspace_context,launch_host)
+                        SELECT source,session,turn,title,created,category,parent_turn,resolved,response_group,?,seen,dismissed,0,workspace,workspace_context,launch_host
                         FROM inbox.notifications WHERE id>? AND id<=? ORDER BY id""", (time.time(), after, through))
                     db.execute("INSERT OR REPLACE INTO notification_attention VALUES (1,(SELECT COALESCE(MAX(id),0) FROM notifications))")
                 else:
                     db.execute("""INSERT OR IGNORE INTO main.notifications
-                        (source,session,turn,title,created,category,parent_turn,resolved,response_group,dismissed,workspace,workspace_context)
-                        SELECT source,session,turn,title,created,category,parent_turn,resolved,response_group,dismissed,workspace,workspace_context
+                        (source,session,turn,title,created,category,parent_turn,resolved,response_group,dismissed,workspace,workspace_context,launch_host)
+                        SELECT source,session,turn,title,created,category,parent_turn,resolved,response_group,dismissed,workspace,workspace_context,launch_host
                         FROM inbox.notifications WHERE id>? AND id<=? ORDER BY id""", (after, through))
                 db.execute("INSERT OR REPLACE INTO notification_sync VALUES (1,?)", (through,))
             # Keep old inboxes compatible with acknowledgements that arrive
@@ -294,13 +300,14 @@ class NotificationStore:
             return self._insert(db, "codex", session, turn, "completed", title, None, workspace=workspace, context=context)
 
     def add_agent_event(self, source, session, event_id, category, title, *, parent_turn=None, response_group=None,
-                        workspace=None):
+                        workspace=None, launch_host=None):
         """Record an explicit adapter event, idempotently within one agent session."""
         return self.add_agent_events(source, session, (event_id,), category, title,
-                                     parent_turn=parent_turn, response_group=response_group, workspace=workspace)[0]
+                                     parent_turn=parent_turn, response_group=response_group,
+                                     workspace=workspace, launch_host=launch_host)[0]
 
     def add_agent_events(self, source, session, event_ids, category, title, *, parent_turn=None, response_group=None,
-                         workspace=None):
+                         workspace=None, launch_host=None):
         """Record a batch in one transaction so a failure cannot expose a partial group."""
         valid_source = (isinstance(source, str) and 0 < len(source) <= 32 and
                         all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in source))
@@ -317,17 +324,20 @@ class NotificationStore:
         context = _workspace_context(source, session, workspace) if category == "completed" and event_ids else None
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            return [self._insert(db, source, session, event_id, category, title, parent_turn, response_group, workspace, context)
+            return [self._insert(db, source, session, event_id, category, title, parent_turn,
+                                 response_group, workspace, context, launch_host)
                     for event_id in event_ids]
 
     @staticmethod
-    def _insert(db, source, session, event_id, category, title, parent_turn, response_group=None, workspace=None, context=None):
+    def _insert(db, source, session, event_id, category, title, parent_turn, response_group=None,
+                workspace=None, context=None, launch_host=None):
         resolution = db.execute("SELECT resolved FROM notification_resolutions WHERE source=? AND session=? AND event_id=?",
                                 (source, session, event_id)).fetchone() if category == "response" else None
         db.execute("""INSERT OR IGNORE INTO notifications
-            (source,session,turn,title,created,category,parent_turn,resolved,response_group,workspace,workspace_context) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (source,session,turn,title,created,category,parent_turn,resolved,response_group,workspace,workspace_context,launch_host)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (source, session, event_id, title, time.time(), category, parent_turn,
-                   resolution[0] if resolution else None, response_group, workspace, json.dumps(context) if context else None))
+                   resolution[0] if resolution else None, response_group, workspace, json.dumps(context) if context else None, launch_host))
         identity, stored_category, stored_turn, stored_group = db.execute(
             "SELECT id,category,parent_turn,response_group FROM notifications WHERE source=? AND session=? AND turn=?",
             (source, session, event_id)).fetchone()
@@ -416,7 +426,7 @@ class NotificationStore:
                 SELECT MAX(id) FROM notifications WHERE category='completed' AND seen IS NULL
                 GROUP BY source,session)) OR ({ACTIVE_QUESTION})"""
         with closing(self._connect()) as db:
-            rows = db.execute(f"""SELECT id,title,created,shown,seen,source,category,resolved,session,turn,workspace,workspace_context
+            rows = db.execute(f"""SELECT id,title,created,shown,seen,source,category,resolved,session,turn,workspace,workspace_context,launch_host
                 FROM notifications AS n
                 WHERE dismissed IS NULL AND ({eligible})
                 ORDER BY CASE WHEN ? AND category='response' AND resolved IS NULL THEN 0 ELSE 1 END,
@@ -428,6 +438,8 @@ class NotificationStore:
             completed = record["category"] == "completed"
             record["cache_id"] = self._cache_id(row[0], row[5], row[8], row[9], row[2],
                                                 session_id=session_ids and completed)
+            if row[12]:
+                record["launch_host"] = row[12]
             if completed:
                 record["completion_session"] = row[8]
             if active_only:
@@ -478,7 +490,8 @@ class NotificationStore:
     def cached_notification_launch_args(self, cache_id):
         with closing(self._connect()) as db:
             identity = self._matching_cache_record(db, cache_id)
-            row = db.execute("SELECT source,session FROM notifications WHERE id=?",
+            row = db.execute(f"""SELECT source,session,category,launch_host FROM notifications n
+                                 WHERE id=? AND (category='completed' OR ({ACTIVE_QUESTION}))""",
                              (identity,)).fetchone()
             return notification_launch_args(*row) if row else None
 
@@ -532,22 +545,22 @@ class NotificationStore:
                 FROM notifications WHERE category='completed' AND seen IS NULL)""").fetchone()[0]
             responses = db.execute(f"SELECT count(*) FROM notifications n WHERE {ACTIVE_QUESTION}").fetchone()[0]
             rows = db.execute(f"""SELECT * FROM (
-                SELECT id,title,created,shown,seen,source,category,resolved,session FROM notifications n
+                SELECT id,title,created,shown,seen,source,category,resolved,session,launch_host FROM notifications n
                 WHERE category='completed' OR ({ACTIVE_QUESTION})
                 ORDER BY category='response' DESC,id DESC LIMIT 10
                 ) ORDER BY id DESC""").fetchall()
         records = self._items(rows)
         if include_session_open:
             for record, row in zip(records, rows):
-                if record["category"] == "response" and notification_launch_args(row[5], row[8], exact=True):
+                if record["category"] == "response" and notification_launch_args(row[5], row[8], row[6], row[9]):
                     record["open_session"] = True
         return records, (min(65535, completed), min(65535, responses))
 
     def pending_session_launch_args(self, identity, created):
         with closing(self._connect()) as db:
-            row = db.execute(f"""SELECT source,session,created FROM notifications n
+            row = db.execute(f"""SELECT source,session,category,launch_host,created FROM notifications n
                                 WHERE id=? AND ({ACTIVE_QUESTION})""", (identity,)).fetchone()
-        return notification_launch_args(*row[:2], exact=True) if row and int(row[2]) == created else None
+        return notification_launch_args(*row[:4]) if row and int(row[4]) == created else None
 
     def withdrawn_response_count(self):
         with closing(self._connect()) as db:

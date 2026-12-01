@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import time
 
+from .desktop_launch import terminal_host
+
 
 TOOL = "AskUserQuestion"
 MATCHERS = {"Stop": None, "PreToolUse": TOOL, "PostToolUse": TOOL, "PostToolUseFailure": TOOL,
@@ -120,7 +122,8 @@ def deliver(store, event):
     if kind == "PreToolUse":
         details = event.get("tool_input")
         if isinstance(details, dict) and isinstance(details.get("questions"), list) and details["questions"]:
-            return bool(store.add_agent_event("claude_code", session, identity, "response", title, workspace=cwd))
+            return bool(store.add_agent_event("claude_code", session, identity, "response", title, workspace=cwd,
+                                              launch_host=terminal_host("claude_code")))
     if kind in ("PostToolUse", "PostToolUseFailure"):
         return bool(store.resolve_agent_event("claude_code", session, identity))
     return False

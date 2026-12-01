@@ -90,7 +90,7 @@ def deliver(store, event, *, edition="workbuddy"):
     if kind == "Notification":
         if event.get("notification_type") != "permission_prompt" or permission is None:
             return False
-        return bool(store.add_agent_event("workbuddy", session, permission, "response", "授权 · " + title))
+        return bool(store.add_agent_event("workbuddy", session, permission, "response", "授权 · " + title, launch_host=edition))
     if kind == "Stop":
         if event.get("stop_hook_active") is True or event.get("is_truncation_recovery") is True:
             return False
@@ -117,7 +117,7 @@ def deliver(store, event, *, edition="workbuddy"):
         # The SDK can deliver PreToolUse with the user's answers already attached.
         if _all_questions_answered(questions, details.get("answers")):
             return bool(store.resolve_agent_event("workbuddy", session, identity))
-        return bool(store.add_agent_event("workbuddy", session, identity, "response", title))
+        return bool(store.add_agent_event("workbuddy", session, identity, "response", title, launch_host=edition))
     if kind in ("PostToolUse", "PostToolUseFailure"):
         return bool(store.resolve_agent_event("workbuddy", session, identity))
     return False
