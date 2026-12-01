@@ -72,7 +72,9 @@ def _validate_group(group, values):
         raise ValueError
     for field, value in values.items():
         if field == "url":
-            valid = _valid_url(value, streaming=group == "chat")
+            native_ws = {"asr": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+                         "tts": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"}
+            valid = _valid_url(value, streaming=group == "chat" or value == native_ws.get(group))
         elif field == "token":
             valid = isinstance(value, str) and len(value) <= 512 and all(33 <= ord(char) <= 126 for char in value)
         elif field == "tool_format":

@@ -25,6 +25,22 @@ class AudioFrames(unittest.TestCase):
 
 
 class BridgeAdapters(unittest.IsolatedAsyncioTestCase):
+    async def test_edge_only_speaks_text_and_exposes_no_recording_route(self):
+        import wave
+        from deskpet_platform.xiaozhi_bridge import create_edge_speech_app
+        async with TestClient(TestServer(create_edge_speech_app("board"))) as client:
+            self.assertEqual((await client.get("/xiaozhi/v1")).status, 404)
+            payload = {"model": "edge", "voice": "zh-CN-XiaoxiaoNeural", "input": "你好", "response_format": "wav"}
+            self.assertEqual((await client.post("/audio/speech", json=payload)).status, 401)
+            async def audio(client, service, model, voice, phrase):
+                self.assertEqual((service.api, voice, phrase), ("edge", payload["voice"], "你好"))
+                yield bytes(960)
+            with patch("deskpet_platform.xiaozhi_bridge.synthesis_pcm", new=audio):
+                response = await client.post("/audio/speech", json=payload, headers={"Authorization": "Bearer board"})
+                self.assertEqual(response.status, 200)
+                with wave.open(io.BytesIO(await response.read())) as wav:
+                    self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getnframes()), (24000, 1, 480))
+
     async def test_transcript_only_uses_selected_asr_without_discovering_tools(self):
         config = {"chat": {"url": "https://chat.example/chat", "model": "default"},
                   "asr": {"api": "dashscope", "token": "test-token", "workspace": "example"},

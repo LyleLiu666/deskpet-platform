@@ -15,6 +15,15 @@ from deskpet_platform.pairing import DeviceConfig
 
 
 class AgentConfigTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_speech_endpoints(self):
+        asr = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+        tts = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
+        patch = {"asr":{"url":asr,"model":"paraformer-realtime-v2"}, "tts":{"url":tts,"model":"qwen3-tts-flash-realtime"}}
+        self.assertEqual(json.loads(encode_agent_config(patch)),patch)
+        for group, url in (("asr",tts),("tts",asr),("asr",asr.replace("aliyuncs.com","example.org"))):
+            with self.assertRaises(ValueError):
+                encode_agent_config({group:{"url":url}})
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

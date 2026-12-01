@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import wave
 
 import av
 from aiohttp import WSMsgType, web
@@ -413,13 +414,57 @@ def create_app(config, bearer):
     return app
 
 
+def create_edge_speech_app(bearer):
+    if not bearer:
+        raise ValueError("missing device bearer token")
+    service = Service.load("tts", {"api": "edge", "voice": "zh-CN-XiaoxiaoNeural"})
+    busy = asyncio.Lock()
+
+    async def speak(request):
+        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + bearer).encode()):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, UnicodeError):
+            raise web.HTTPBadRequest() from None
+        if not isinstance(data, dict) or data.get("model") != "edge" or data.get("voice") != service.voice or data.get("response_format") != "wav":
+            raise web.HTTPBadRequest()
+        phrase = data.get("input")
+        if not isinstance(phrase, str) or not phrase.strip() or len(phrase.encode()) > 4096:
+            raise web.HTTPBadRequest()
+        if busy.locked():
+            raise web.HTTPTooManyRequests()
+        async with busy:
+            output = io.BytesIO()
+            try:
+                async with asyncio.timeout(30):
+                    with wave.open(output, "wb") as wav:
+                        wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                        async for chunk in synthesis_pcm(None, service, "edge", service.voice, phrase):
+                            if output.tell() + len(chunk) > 30 * RATE * 2 + 44:
+                                raise ValueError("speech too long")
+                            wav.writeframesraw(chunk)
+                        if not wav.getnframes():
+                            raise ValueError("empty speech")
+            except (ValueError, TimeoutError, av.FFmpegError):
+                raise web.HTTPBadGateway() from None
+        return web.Response(body=output.getvalue(), content_type="audio/wav")
+
+    app = web.Application(client_max_size=16384)
+    app.router.add_post("/audio/speech", speak)
+    return app
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True, help="JSON with separate chat, asr and tts endpoints")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--edge-tts-only", action="store_true", help="serve text-to-WAV only")
+    mode.add_argument("--config", type=Path, help="JSON with separate chat, asr and tts endpoints")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    app = create_app(json.loads(args.config.read_text(encoding="utf-8")), os.environ["DESKPET_BRIDGE_TOKEN"])
+    bearer = os.environ["DESKPET_BRIDGE_TOKEN"]
+    app = create_edge_speech_app(bearer) if args.edge_tts_only else create_app(json.loads(args.config.read_text(encoding="utf-8")), bearer)
     web.run_app(app, host=args.host, port=args.port, access_log=None)
 
 
