@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
@@ -50,7 +51,7 @@ class WorkBuddyFeedbackTests(unittest.TestCase):
         with patch("deskpet_platform.workbuddy_feedback.time.sleep"):
             self.assertFalse(workbuddy_feedback.deliver(self.store, event))
         self.assertEqual([(item["source"], item["title"]) for item in self.store.list()],
-                         [("workbuddy", "example")] * 3)
+                         [("workbuddy_ai", "example")] * 3)
         self.assertNotIn(b"private transcript", self.store.path.read_bytes())
 
     def test_both_editions_open_the_originating_app_on_each_receiver(self):
@@ -96,6 +97,43 @@ class WorkBuddyFeedbackTests(unittest.TestCase):
                                                                 "hook_event_name": "PostToolUseFailure"}))
         self.assertEqual(self.store.home_summary()["response_count"], 0)
         self.assertNotIn(b"private prompt", self.store.path.read_bytes())
+
+    def test_upgrade_preserves_old_device_receipts_and_pending_question_identity(self):
+        event = {"hook_event_name": "PreToolUse", "session_id": "upgrade", "tool_name": "AskUserQuestion",
+                 "call_id": "call", "tool_input": {"questions": [{"question": "Pick one"}]}}
+        workbuddy_feedback.deliver(self.store, event, edition="workbuddy_ai")
+        receiver = NotificationStore(self.root / "receiver.sqlite3", source=self.store)
+        receiver.sync()
+        for store in (self.store, receiver):
+            with closing(store._connect()) as db, db:
+                db.execute("UPDATE notifications SET source='workbuddy', launch_host=?",
+                           ("workbuddy_ai" if store is self.store else None,))
+        old_id = receiver.cache_records(active_only=True)[0]["cache_id"]
+        for store in (self.store, receiver):
+            with closing(store._connect()) as db, db:
+                db.execute("PRAGMA user_version=0")
+        receiver.sync()
+        row, = receiver.cache_records(active_only=True)
+        self.assertEqual(row["source"], "workbuddy_ai")
+        self.assertTrue(receiver.dismiss_cached_response(old_id))
+        self.assertEqual(self.store.cache_records(active_only=True), [])
+        workbuddy_feedback.deliver(self.store, event, edition="workbuddy")
+        self.assertTrue(workbuddy_feedback.deliver(self.store, {**event, "hook_event_name": "PostToolUse"}, edition="workbuddy_ai"))
+        receiver.sync()
+        row, = receiver.cache_records(active_only=True)
+        self.assertEqual(row["source"], "workbuddy_desktop")
+
+    def test_identical_ids_from_both_editions_remain_independent(self):
+        event = {"hook_event_name": "PreToolUse", "session_id": "same", "tool_name": "AskUserQuestion",
+                 "call_id": "same", "tool_input": {"questions": [{"question": "Pick one"}]}}
+        for edition in ("workbuddy_ai", "workbuddy"):
+            self.assertTrue(workbuddy_feedback.deliver(self.store, event, edition=edition))
+        self.assertEqual(len(self.store.cache_records(active_only=True)), 2)
+        self.assertTrue(workbuddy_feedback.deliver(self.store, {**event, "hook_event_name": "PostToolUse"},
+                                                   edition="workbuddy_ai"))
+        row, = self.store.cache_records(active_only=True)
+        with patch("sys.platform", "darwin"):
+            self.assertEqual(self.store.cached_notification_launch_args(row["cache_id"]), ("-b", "com.workbuddy.workbuddy"))
 
     def test_sdk_pre_tool_with_complete_answers_does_not_open_a_pending_request(self):
         questions = [{"question": "First private prompt"}, {"question": "Second private prompt"}]

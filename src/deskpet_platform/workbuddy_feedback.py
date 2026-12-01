@@ -6,15 +6,11 @@ from pathlib import Path
 import time
 
 from .claude_feedback import MATCHERS as QUESTION_MATCHERS, TOOL
+from .workbuddy_editions import EDITIONS, EDITION_SOURCES, settings_path
 
 
-EDITIONS = {"workbuddy": ".workbuddy", "workbuddy_ai": ".workbuddy-ai"}
 TAIL_LIMIT = 256 * 1024
 MATCHERS = {**QUESTION_MATCHERS, "Notification": "^permission_prompt$"}
-
-
-def settings_path(edition):
-    return Path.home() / EDITIONS[edition] / "settings.json"
 
 
 def _latest_completed_turn(path, projects):
@@ -79,6 +75,7 @@ def deliver(store, event, *, edition="workbuddy"):
     session = event.get("session_id")
     if not isinstance(session, str) or not 0 < len(session) <= 128 or not session.isprintable():
         return False
+    source = EDITION_SOURCES[edition]
     cwd = event.get("cwd")
     title = Path(cwd).name if isinstance(cwd, str) else ""
     title = title if title.strip() and title.isprintable() else "WorkBuddy"
@@ -90,18 +87,18 @@ def deliver(store, event, *, edition="workbuddy"):
     if kind == "Notification":
         if event.get("notification_type") != "permission_prompt" or permission is None:
             return False
-        return bool(store.add_agent_event("workbuddy", session, permission, "response", "授权 · " + title, launch_host=edition))
+        return bool(store.add_agent_event(source, session, permission, "response", "授权 · " + title))
     if kind == "Stop":
         if event.get("stop_hook_active") is True or event.get("is_truncation_recovery") is True:
             return False
-        resolved = bool(permission and store.resolve_agent_event("workbuddy", session, permission))
+        resolved = bool(permission and store.resolve_agent_event(source, session, permission))
         projects = (settings_path(edition).parent / "projects").resolve()
         for attempt in range(5):
             if attempt:
                 time.sleep(.05 * attempt)
             identity = _latest_completed_turn(event.get("transcript_path"), projects)
             if identity:
-                return bool(store.add_agent_event("workbuddy", session, identity, "completed", title))
+                return bool(store.add_agent_event(source, session, identity, "completed", title))
         return resolved
     if event.get("tool_name") != TOOL:
         return False
@@ -116,8 +113,8 @@ def deliver(store, event, *, edition="workbuddy"):
             return False
         # The SDK can deliver PreToolUse with the user's answers already attached.
         if _all_questions_answered(questions, details.get("answers")):
-            return bool(store.resolve_agent_event("workbuddy", session, identity))
-        return bool(store.add_agent_event("workbuddy", session, identity, "response", title, launch_host=edition))
+            return bool(store.resolve_agent_event(source, session, identity))
+        return bool(store.add_agent_event(source, session, identity, "response", title))
     if kind in ("PostToolUse", "PostToolUseFailure"):
-        return bool(store.resolve_agent_event("workbuddy", session, identity))
+        return bool(store.resolve_agent_event(source, session, identity))
     return False

@@ -14,6 +14,7 @@ from .codex_hook import (
 )
 from .device_registry import DeviceRegistry
 from .notifications import NotificationStore, codex_home
+from .workbuddy_editions import EDITION_SOURCES
 
 
 CLIENTS = ("codex", "claude_code", "antigravity", "opencode", "workbuddy", "workbuddy_ai")
@@ -141,11 +142,7 @@ def diagnose(config, *, client, device_id=None, shared_config=None, token_probe=
     selected = registry.path_for(device_id) if device_id is not None else None
     shared = shared_config or config
     try:
-        source = "workbuddy" if client == "workbuddy_ai" else client
-        events = _event_progress(shared, selected, source)
-        if client in ("workbuddy", "workbuddy_ai"):
-            # Both editions record the same source name in existing databases.
-            events["source_scope"] = "both_workbuddy_editions"
+        events = _event_progress(shared, selected, EDITION_SOURCES.get(client, client))
     except (OSError, sqlite3.Error, ValueError):
         events = {"status": "unavailable", "reason": "notification_store_unreadable"}
     probe = None if no_token_probe else token_probe or find_installed_probe(shared)

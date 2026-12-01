@@ -14,13 +14,19 @@ from .channel import TextNotVisible
 from .desktop_launch import notification_launch_args
 
 from .file_lock import acquire, release
+from .workbuddy_editions import EDITION_SOURCES, session_edition
 
 
 LEGACY_TOAST_MAX_AGE_SECONDS = 60
 
 
 SOURCE_NAMES = {"codex": "Codex", "claude_code": "Claude Code", "workbuddy": "WorkBuddy",
-                "antigravity": "Antigravity", "opencode": "OpenCode"}
+                "antigravity": "Antigravity", "opencode": "OpenCode",
+                "workbuddy_desktop": "WorkBuddy", "workbuddy_ai": "WorkBuddy AI"}
+
+
+def display_source(source):
+    return "workbuddy" if source in ("workbuddy_desktop", "workbuddy_ai") else source
 
 # Several questions in one Codex tool call can be answered independently. A
 # newer call in the same turn replaces its previous batch, even after answering.
@@ -233,10 +239,38 @@ class NotificationStore:
                         db.execute("""INSERT INTO notification_response_projections
                             SELECT 'screen',id FROM notifications WHERE category='response'
                               AND shown IS NOT NULL AND resolved IS NULL AND dismissed IS NULL""")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                        if self.source is None:
+                            self._migrate_workbuddy_editions(db)
+                        db.execute("PRAGMA user_version=1")
         except sqlite3.Error:
             db.close()
             raise
         return db
+
+    @staticmethod
+    def _migrate_workbuddy_editions(db):
+        sessions = db.execute("""SELECT session FROM notifications WHERE source='workbuddy'
+                                 UNION SELECT session FROM notification_resolutions WHERE source='workbuddy'""")
+        for (session,) in sessions.fetchall():
+            inferred = session_edition(session)
+            if inferred:
+                db.execute("""UPDATE notifications SET launch_host=? WHERE source='workbuddy'
+                              AND session=? AND launch_host IS NULL""", (inferred, session))
+            for edition, source in EDITION_SOURCES.items():
+                # A tombstone belongs to the edition of its matching event. Only
+                # use the transcript for resolutions that arrived before the event.
+                db.execute("""UPDATE notification_resolutions AS r SET source=?
+                    WHERE source='workbuddy' AND session=? AND
+                    COALESCE((SELECT n.launch_host FROM notifications n
+                      WHERE n.source='workbuddy' AND n.session=r.session AND n.turn=r.event_id),?)=?""",
+                           (source, session, inferred, edition))
+            for edition, source in EDITION_SOURCES.items():
+                db.execute("""UPDATE notifications SET source=?,launch_host=NULL
+                              WHERE source='workbuddy' AND session=? AND launch_host=?""", (source, session, edition))
 
     def sync(self, *, initial_history=False):
         """Copy new events into this board's inbox while preserving its receipts."""
@@ -250,6 +284,12 @@ class NotificationStore:
             db.execute("CREATE TABLE IF NOT EXISTS notification_sync (id INTEGER PRIMARY KEY CHECK(id=1), through_id INTEGER NOT NULL)")
             after = db.execute("SELECT COALESCE(MAX(through_id),0) FROM notification_sync").fetchone()[0]
             through = db.execute("SELECT COALESCE(MAX(id),0) FROM inbox.notifications").fetchone()[0]
+            # A previous receiver may have copied the row before it understood
+            # its edition. Match the original timestamp as well as the event ID.
+            db.execute("""UPDATE main.notifications AS target SET source=origin.source, launch_host=NULL
+                FROM inbox.notifications AS origin
+                WHERE target.source='workbuddy' AND origin.source IN ('workbuddy_desktop','workbuddy_ai')
+                  AND (target.session,target.turn,target.created)=(origin.session,origin.turn,origin.created)""")
             if through > after:
                 if initial_history and after == 0:
                     db.execute("""INSERT OR IGNORE INTO main.notifications
@@ -263,6 +303,11 @@ class NotificationStore:
                         SELECT source,session,turn,title,created,category,parent_turn,resolved,response_group,dismissed,workspace,workspace_context,launch_host
                         FROM inbox.notifications WHERE id>? AND id<=? ORDER BY id""", (after, through))
                 db.execute("INSERT OR REPLACE INTO notification_sync VALUES (1,?)", (through,))
+            db.execute("""UPDATE main.notifications AS target SET launch_host=origin.launch_host
+                FROM inbox.notifications AS origin
+                WHERE target.category='response' AND target.resolved IS NULL AND target.dismissed IS NULL
+                  AND target.launch_host IS NULL AND origin.launch_host IS NOT NULL
+                  AND (target.source,target.session,target.turn)=(origin.source,origin.session,origin.turn)""")
             # Keep old inboxes compatible with acknowledgements that arrive
             # after the event was already copied or before it was recorded.
             db.execute("""UPDATE main.notifications AS target SET resolved=COALESCE(
@@ -415,9 +460,9 @@ class NotificationStore:
                 WHERE ({ACTIVE_QUESTION}) ORDER BY n.id DESC LIMIT 10""").fetchall()
         source_ids = {"codex": (0,), "claude_code": (1,), "antigravity": (2, 3),
                       "opencode": (4,), "workbuddy": (5,)}
-        return [[source_id, self._session_key(source, session).hex(), identity]
+        return [[source_id, self._session_key(display_source(source), session).hex(), identity]
                 for source, session, identity in rows if 0 < identity <= 0xffffffff
-                for source_id in source_ids.get(source, ())]
+                for source_id in source_ids.get(display_source(source), ())]
 
     def cache_records(self, *, pending_first=False, active_only=False, session_ids=False):
         eligible = DEVICE_HISTORY
@@ -482,9 +527,12 @@ class NotificationStore:
             return None
         event = db.execute("SELECT source,session,turn,created,category FROM notifications WHERE id=?",
                            (identity,)).fetchone()
-        if (event and (not session_id or event[4] == "completed") and
-                cache_id == self._cache_id(identity, *event[:4], session_id=session_id)):
-            return identity
+        if not event or (session_id and event[4] != "completed"):
+            return None
+        # An offline board may still acknowledge the pre-upgrade WorkBuddy ID.
+        for source in {event[0], display_source(event[0])}:
+            if cache_id == self._cache_id(identity, source, *event[1:4], session_id=session_id):
+                return identity
         return None
 
     def cached_notification_launch_args(self, cache_id):

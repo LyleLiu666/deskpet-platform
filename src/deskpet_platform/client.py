@@ -29,6 +29,7 @@ from .agent_tool_callback import AGENT_CALLBACK_TOOLS, valid_callback_id, valid_
 from .card_upload import MUSIC_DIRECTORIES, upload_file, upload_usb, validate_music_path, validate_path
 from .channel import SPEECH_CHUNK_WINDOW, Channel, CommandRejected, DeviceError, TextNotVisible
 from .image_display import prepare_image
+from .notifications import display_source
 from .pairing import DeviceConfig, valid_device_uuid
 from .quota_projection import SOURCES
 from .role_install import MAX_ROLE_ACTIONS, MAX_ROLE_ID_LENGTH, valid_identity
@@ -1337,7 +1338,7 @@ class Client:
                 await self.channel.send("notice_cache_row", **row)
                 if self.channel.capabilities.get("message_metadata") == 1:
                     await self.channel.send("notice_cache_info", id=record["id"], title=record["title"],
-                                            source=record["source"], category=record["category"])
+                                            source=display_source(record["source"]), category=record["category"])
             await self.channel.send("notice_cache_commit")
 
     async def show_text(self, text: str, *, category=None):

@@ -46,7 +46,7 @@ from .computer_metrics import ComputerMetrics, DisplayPreferences
 from .device_registry import DeviceRegistry
 from .device_sessions import DeviceSessions
 from .image_display import prepare_photo, prepare_photo_with_fullscreen, prepare_jpeg_photo
-from .notifications import NotificationStore, codex_home, deliver_next, notification_text, request_worker_yield
+from .notifications import NotificationStore, display_source, codex_home, deliver_next, notification_text, request_worker_yield
 from .codex_feedback import QuestionReconciler
 from .notification_cache import NotificationCache
 from .notification_view import NotificationView
@@ -623,7 +623,7 @@ class BoardSession:
         if count and len(sources)>1:
             source=6
         elif count and sources:
-            source={'codex':1,'claude_code':2,'antigravity':3,'opencode':4,'workbuddy':5}.get(sources[0]['source'],0)
+            source={'codex':1,'claude_code':2,'antigravity':3,'opencode':4,'workbuddy':5}.get(display_source(sources[0]['source']),0)
         current_source=source if supports_source else None
         if client is not self.attention_client or count != self.attention_count or current_source != self.attention_source or now >= self.attention_due:
             if supports_source:await client.set_attention_summary(count,source=source)

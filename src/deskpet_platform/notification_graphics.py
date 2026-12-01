@@ -7,7 +7,7 @@ from io import BytesIO
 from PIL import Image, ImageDraw
 
 from .notification_detail import ui_font
-from .notifications import SOURCE_NAMES
+from .notifications import SOURCE_NAMES, display_source
 
 
 ICON_FILES = {"codex": "chatgpt", "claude_code": "claudecode", "workbuddy": "workbuddy",
@@ -19,7 +19,7 @@ HOME_MARK_PITCH = 14
 
 @lru_cache(maxsize=16)
 def _icon(source, pixels):
-    name = ICON_FILES.get(source)
+    name = ICON_FILES.get(display_source(source))
     if name is None:
         return None
     asset = files("deskpet_platform").joinpath("assets", "agent_icons", name + ".png")
@@ -101,7 +101,7 @@ def _home_line(category, sources, count, label, compact_label):
     if ui_font(11).getlength(text) > image.width - x:
         text = compact_label
     _text(draw, x, image.width, image.height, text, size=14, minimum=11)
-    marks = "".join(HOME_MARK_KEYS.get(source, "u") for source in visible)
+    marks = "".join(HOME_MARK_KEYS.get(display_source(source), "u") for source in visible)
     return {"category": category, "sources": sources, "marks": marks, "bitmap": _packed(image)}
 
 

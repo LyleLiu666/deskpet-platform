@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
@@ -28,6 +29,34 @@ class ClaudeFeedbackTests(unittest.TestCase):
             self.assertEqual(self.store.cached_notification_launch_args(row["cache_id"]), ("-b", "com.googlecode.iterm2"))
             self.assertTrue(claude_feedback.deliver(self.store, {**event, "hook_event_name": "PostToolUse"}))
             self.assertIsNone(self.store.cached_notification_launch_args(row["cache_id"]))
+
+    def test_unidentified_cli_host_never_opens_desktop_claude(self):
+        event = {"hook_event_name": "PreToolUse", "session_id": "session", "tool_name": "AskUserQuestion",
+                 "tool_use_id": "ask", "tool_input": {"questions": [{"question": "Pick one"}]}}
+        with patch("sys.platform", "darwin"):
+            for index, (env, expected) in enumerate((
+                    ({"__CFBundleIdentifier": "unknown.editor", "TERM_PROGRAM": "vscode"}, None),
+                    ({}, None),
+                    ({"__CFBundleIdentifier": "com.anthropic.claudefordesktop"},
+                     ("-b", "com.anthropic.claudefordesktop")))):
+                with patch.dict("os.environ", env, clear=True):
+                    self.assertTrue(claude_feedback.deliver(self.store, {**event, "session_id": str(index)}))
+                row = self.store.cache_records(active_only=True)[0]
+                self.assertEqual(self.store.cached_notification_launch_args(row["cache_id"]), expected)
+                rows, _ = self.store.legacy_message_snapshot(0, 0, include_session_open=True)
+                self.assertEqual(bool(rows[0].get("open_session")), bool(expected))
+
+    def test_receiver_recovers_host_after_older_receiver_advanced_cursor(self):
+        receiver = NotificationStore(self.root / "receiver.sqlite3", source=self.store)
+        self.store.add_agent_event("claude_code", "s", "ask", "response", "Question", launch_host="com.googlecode.iterm2")
+        receiver.sync()
+        with closing(receiver._connect()) as db, db:
+            db.execute("UPDATE notifications SET launch_host=NULL, seen=123")
+        receiver.sync()
+        with patch("sys.platform", "darwin"):
+            row, = receiver.cache_records(active_only=True)
+            self.assertTrue(row["seen"])
+            self.assertEqual(receiver.cached_notification_launch_args(row["cache_id"]), ("-b", "com.googlecode.iterm2"))
 
     def test_old_stop_event_uses_the_same_sessions_assistant_identity(self):
         transcript = self.root / "claude/projects/project/session.jsonl"
