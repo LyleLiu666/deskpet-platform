@@ -61,34 +61,41 @@ class AnalyticsSync:
     async def _sync_source(self, channel, source, state, payload):
         rich_usage = "usage_crc" in state
         usage_changed = rich_usage and state["usage_crc"] != payload["usage_crc"]
+        models = "model_crc" in state
+        models_changed = models and state["model_crc"] != payload["model_crc"]
         quota_changed = state["quota_crc"] != payload["quota_crc"]
         rollup_changed = state["rollup_crc"] != payload["rollup_crc"]
         if rich_usage:
             days = [(*row, *payload["day_usage"][row[0]]) if payload["day_usage"][row[0]][0] is not None else row
                     for row in payload["days"]]
+            if models:
+                days = [(*row, payload["day_models"][row[0]]) if len(row) == 5 else row for row in days]
             sessions = [dict(row, inputs=payload["session_usage"][row["key"]])
                         if payload["session_usage"][row["key"]][0] is not None else row
                         for row in payload["sessions"]]
             payload = dict(payload, days=days, sessions=sessions)
-        if not quota_changed and not rollup_changed and not usage_changed:
+        if not quota_changed and not rollup_changed and not usage_changed and not models_changed:
             self.confirmed[source] = payload
             return
 
         crcs = {key: payload[key] for key in ("quota_crc", "rollup_crc")}
         if rich_usage:
             crcs["usage_crc"] = payload["usage_crc"]
+        if models:
+            crcs["model_crc"] = payload["model_crc"]
         if state.get("unit_kind") == payload["unit_kind"]:
             previous = self.confirmed.get(source)
             if previous and (previous["rollup_crc"] != state["rollup_crc"] or
-                             (rich_usage and previous["usage_crc"] != state["usage_crc"])):
+                             (rich_usage and previous["usage_crc"] != state["usage_crc"]) or
+                             (models and previous["model_crc"] != state["model_crc"])):
                 previous = None
             known_days = {row[0]: row for row in previous["days"]} if previous else {}
             known_sessions = {row["key"]: row for row in previous["sessions"]} if previous else {}
             days, sessions = [], []
-            if rollup_changed or usage_changed:
+            if rollup_changed or usage_changed or models_changed:
                 # A cache-only correction can affect any past day without
                 # moving the board's last synced date.
-                backfill = previous is not None or (usage_changed and not rollup_changed)
+                backfill = previous is not None or models_changed or (usage_changed and not rollup_changed)
                 days = [row for row in payload["days"] if (backfill or row[0] >= state["last_synced_day"])
                         and known_days.get(row[0]) != row]
                 sessions = [row for row in payload["sessions"] if known_sessions.get(row["key"]) != row]

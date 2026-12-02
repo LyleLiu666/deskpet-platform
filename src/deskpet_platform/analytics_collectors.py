@@ -49,10 +49,12 @@ class Event:
     input_tokens: int | None = None
     cached_input_tokens: int | None = None
     codex_compatibility: bool = False
+    model: str = ""
 
 
 @dataclass(slots=True)
 class CodexRollout:
+    model: str = ""
     metadata_seen: bool = False
     fork_prefix_pending: bool = False
     pending_response: str = ""
@@ -124,6 +126,9 @@ def _codex(row, session, position, stamp, rollout):
         return session, None
     if stamp is None:
         return session, None
+    if kind == "turn_context":
+        rollout.model = _id(payload.get("model"))
+        return session, None
     if kind == "token_usage_record":
         response = _id(payload.get("response_id"))
         amount, inputs, cached = _codex_usage(payload.get("usage"))
@@ -137,7 +142,7 @@ def _codex(row, session, position, stamp, rollout):
                 rollout.pending_response = key
             total = _amount(_dict(payload.get("thread_token_usage")).get("output_tokens"))
             return session, Event(0, session, key,
-                                  stamp, amount=amount, codex_total=total,
+                                  stamp, amount=amount, codex_total=total, model=_id(payload.get("model")) or rollout.model,
                                   **_included_input(inputs, cached))
     if kind == "event_msg":
         kind = payload.get("type")
@@ -168,7 +173,7 @@ def _codex(row, session, position, stamp, rollout):
                     return session, None
                 key = pending or f"legacy:{stamp}:{position}"
                 return session, Event(0, session, key, stamp, amount=amount,
-                                      codex_total=totals[0], codex_legacy=not complete, codex_compatibility=bool(pending),
+                                      model=rollout.model, codex_total=totals[0], codex_legacy=not complete, codex_compatibility=bool(pending),
                                       **input_usage)
         turn = _id(payload.get("turn_id"))
         if kind in ("task_started", "task_complete", "turn_aborted"):
@@ -194,6 +199,7 @@ def _claude(row, session, position, stamp):
         identity = _id(message.get("id")) or identity
         usage = _dict(message.get("usage"))
         return session, Event(1, session, "assistant:" + identity, stamp, amount=_amount(usage.get("output_tokens")),
+                              model=_id(message.get("model")),
                               **_split_input(usage.get("input_tokens"), usage.get("cache_read_input_tokens"),
                                              usage.get("cache_creation_input_tokens")))
     if kind == "user" and not row.get("isMeta") and not row.get("toolUseResult"):
@@ -222,7 +228,7 @@ def _antigravity(row, session, position, stamp, *, metadata=None):
         # Desktop transcript steps report fresh input separately from cached
         # reads. This differs from the Antigravity CLI result envelope.
         return session, Event(source, session, f"planner:{index}", stamp, amount=_amount(row.get("output_tokens")),
-                              **_split_input(row.get("input_tokens"), row.get("cache_read_tokens"), 0))
+                              model=_id(model), **_split_input(row.get("input_tokens"), row.get("cache_read_tokens"), 0))
     return session, None
 
 
@@ -258,6 +264,7 @@ def _workbuddy(row, session, position, stamp):
             else:
                 input_tokens = None
             return session, Event(5, session, "assistant:" + key, stamp, amount=amount,
+                                  model=_id(data.get("model")) or _id(_dict(row.get("message")).get("model")),
                                   **_included_input(input_tokens, cached))
     return session, None
 
@@ -396,7 +403,7 @@ def opencode_events(path, earliest):
                     # OpenCode's stored output is visible output only.
                     amount = min(amount + reasoning, MAX_AMOUNT)
                 yield Event(4, session, identity, stamp, amount=amount,
-                            **_split_input(tokens.get("input"), cache.get("read"), cache.get("write")))
+                            model=_id(message.get("modelID")), **_split_input(tokens.get("input"), cache.get("read"), cache.get("write")))
             elif role == "user":
                 yield Event(4, session, identity, stamp, turn=True)
             if title:

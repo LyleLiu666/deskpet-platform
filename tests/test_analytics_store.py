@@ -63,6 +63,20 @@ class AnalyticsStoreTest(unittest.TestCase):
         self.store.collect(self.now)
         return self.store.compute_source_payload(source, self.now)
 
+    def test_daily_models_follow_turn_context_and_total_tokens(self):
+        stamp = "2026-11-25T05:00:00Z"
+        name = ".codex/sessions/2026/11/25/models.jsonl"
+        for i, (model, inputs) in enumerate([("gpt-6.2-sol", 79), ("gpt-6.1-sol", 19)]):
+            context = {"type": "turn_context", "timestamp": stamp, "payload": {"model": model}}
+            usage = codex_usage(stamp, 1, str(i), i + 1)
+            usage["payload"]["usage"].update(input_tokens=inputs, cached_input_tokens=inputs)
+            self.write(name, context, append=True)
+            self.read(0)
+            self.write(name, usage, append=True)
+        result = self.read(0)
+        self.assertEqual(result["day_models"][20261125], [("S6.2", 80), ("S6.1", 20)])
+        self.assertEqual(result["day_usage"][20261125], (98, 98))
+
     def test_midnight_deduplication_incomplete_line_and_replacement(self):
         name = ".codex/sessions/2026/11/20/rollout.jsonl"
         meta = {"type": "session_meta", "payload": {"id": "session"}}
@@ -473,6 +487,7 @@ class AnalyticsStoreTest(unittest.TestCase):
             corrected = generation(2, "gemini-4-carbon")
             db.execute("UPDATE gen_metadata SET size=?,data=? WHERE idx=1", (len(corrected), corrected))
         self.assertEqual(self.read(2)["days"], [(20261125, 28, 1)])
+        self.assertEqual(self.read(2)["day_models"], {20261125: [("C", 54), ("Ar", 46)]})
         self.assertEqual(self.read(3)["days"], [])
 
     def test_antigravity_buckets_usage_by_native_completion_across_midnight(self):

@@ -11,6 +11,7 @@ import zlib
 
 from .analytics_collectors import (CodexRollout, MAX_AMOUNT, codex_archive_sibling, codex_rollout_id,
                                    jsonl_events, log_paths, opencode_events)
+from .analytics_models import DailyModelMix, model_crc
 from .antigravity_metadata import companion_database, metadata_revision, read_metadata
 from .notifications import NotificationStore
 from .quota_projection import project_quota
@@ -52,6 +53,13 @@ CREATE TABLE IF NOT EXISTS antigravity_metadata_cursors (
 CREATE TABLE IF NOT EXISTS event_inputs (
   file TEXT NOT NULL, source INTEGER NOT NULL, session TEXT NOT NULL, key TEXT NOT NULL,
   input_tokens INTEGER, cached_input_tokens INTEGER,
+  PRIMARY KEY(file, source, session, key)
+);
+CREATE TABLE IF NOT EXISTS model_cursors (
+  path TEXT PRIMARY KEY, device INTEGER, inode INTEGER, size INTEGER, mtime INTEGER
+);
+CREATE TABLE IF NOT EXISTS event_models (
+  file TEXT NOT NULL, source INTEGER NOT NULL, session TEXT NOT NULL, key TEXT NOT NULL, model TEXT NOT NULL,
   PRIMARY KEY(file, source, session, key)
 );
 CREATE TABLE IF NOT EXISTS sync_receipts (device TEXT PRIMARY KEY, observed_at INTEGER NOT NULL);
@@ -200,6 +208,7 @@ class AnalyticsStore:
                     db.execute("DELETE FROM usage_cursors WHERE path IN (SELECT file FROM events WHERE source=1)")
                     db.execute("PRAGMA user_version=1")
                 db.commit()
+            db.create_aggregate("daily_models", 3, DailyModelMix)
             db.create_aggregate("wire_sum", 1, _WireSum)
             db.create_function("natural_day", 1, lambda stamp: int(
                 datetime.fromtimestamp(stamp, self.timezone).strftime("%Y%m%d")), deterministic=True)
@@ -219,6 +228,8 @@ class AnalyticsStore:
                                   event.turn, event.title, event.running, event.codex_total, event.codex_legacy))
         if event.amount is not None:
             key = path, event.source, event.session, event.key
+            if event.model:
+                db.execute("INSERT OR REPLACE INTO event_models VALUES (?,?,?,?,?)", (*key, event.model))
             if event.input_tokens is not None:
                 db.execute(MERGE_CLAUDE_INPUTS if event.source == 1 else "INSERT OR REPLACE INTO event_inputs VALUES (?,?,?,?,?,?)",
                            (*key, event.input_tokens, event.cached_input_tokens))
@@ -246,8 +257,10 @@ class AnalyticsStore:
             if stream.read(min(64, offset)) != boundary:
                 continue
             db.execute("DELETE FROM events WHERE file=?", (old_path,))
+            db.execute("DELETE FROM event_models WHERE file=?", (old_path,))
             db.execute("DELETE FROM event_inputs WHERE file=?", (old_path,))
             db.execute("DELETE FROM file_cursors WHERE path=?", (old_path,))
+            db.execute("DELETE FROM model_cursors WHERE path=?", (old_path,))
             db.execute("DELETE FROM usage_cursors WHERE path=?", (old_path,))
             db.execute("DELETE FROM codex_rollout_cursors WHERE path=?", (old_path,))
             db.execute("DELETE FROM codex_compatibility WHERE file=?", (old_path,))
@@ -268,7 +281,9 @@ class AnalyticsStore:
         # cursor has advanced farther than the input data, including on upgrade.
         usage_cursor = db.execute("SELECT device,inode,size,mtime FROM usage_cursors WHERE path=?",
                                   (name,)).fetchone()
-        if previous and previous[:4] != usage_cursor:
+        model_cursor = db.execute("SELECT device,inode,size,mtime FROM model_cursors WHERE path=?",
+                                  (name,)).fetchone()
+        if previous and (previous[:4] != usage_cursor or previous[:4] != model_cursor):
             previous = None
         companion = revision = previous_revision = None
         if kind == "antigravity":
@@ -332,6 +347,7 @@ class AnalyticsStore:
                     offset, session = candidate, previous[5]
             if not offset:
                 db.execute("DELETE FROM events WHERE file=?", (name,))
+                db.execute("DELETE FROM event_models WHERE file=?", (name,))
                 db.execute("DELETE FROM event_inputs WHERE file=?", (name,))
                 if kind == "codex":
                     db.execute("DELETE FROM codex_compatibility WHERE file=?", (name,))
@@ -347,6 +363,7 @@ class AnalyticsStore:
             boundary = stream.read(min(64, offset))
             db.execute("INSERT OR REPLACE INTO file_cursors VALUES (?,?,?,?,?,?,?,?)",
                        (name, *identity, offset, session, boundary))
+            db.execute("INSERT OR REPLACE INTO model_cursors VALUES (?,?,?,?,?)", (name, *identity))
             db.execute("INSERT OR REPLACE INTO usage_cursors VALUES (?,?,?,?,?)", (name, *identity))
             if codex is not None:
                 db.execute("INSERT OR REPLACE INTO codex_rollout_cursors VALUES (?,?,?,?,?,?,?)",
@@ -376,6 +393,7 @@ class AnalyticsStore:
         db.execute("SAVEPOINT opencode")
         try:
             db.execute("DELETE FROM events WHERE file=?", (str(path),))
+            db.execute("DELETE FROM event_models WHERE file=?", (str(path),))
             db.execute("DELETE FROM event_inputs WHERE file=?", (str(path),))
             for event in opencode_events(path, earliest):
                 self._insert(db, str(path), event)
@@ -432,8 +450,10 @@ class AnalyticsStore:
         with self._connect() as db:
             db.execute("BEGIN")
             day_rows = db.execute(EVENTS + f"""
-                SELECT natural_day(stamp) AS day, wire_sum(amount), count(DISTINCT session), {INPUTS}
-                FROM observed WHERE natural_day(stamp) BETWEEN :first_day AND :today
+                SELECT natural_day(stamp) AS day, wire_sum(amount), count(DISTINCT session), {INPUTS},
+                       daily_models(model,input_tokens,amount)
+                FROM observed LEFT JOIN event_models USING(file,source,session,key)
+                WHERE natural_day(stamp) BETWEEN :first_day AND :today
                 GROUP BY day HAVING count(amount)>0 ORDER BY day DESC LIMIT 30
             """, bind).fetchall()
             rows = db.execute(EVENTS + f"""
@@ -453,8 +473,9 @@ class AnalyticsStore:
             """, bind).fetchall()
             entry = db.execute("SELECT snapshot FROM quota_snapshots WHERE source=?", (source,)).fetchone()
 
-        days = [(date, amount, min(count, 65535)) for date, amount, count, _, _ in day_rows]
-        day_usage = {date: (inputs, cache) for date, _, _, inputs, cache in day_rows}
+        days = [(date, amount, min(count, 65535)) for date, amount, count, _, _, _ in day_rows]
+        day_usage = {date: (inputs, cache) for date, _, _, inputs, cache, _ in day_rows}
+        day_models = {date: [tuple(pair) for pair in json.loads(mix)] for date, *_, mix in day_rows}
         fallback = ("Codex", "Claude Code", "Antigravity Gemini", "Antigravity 第三方", "OpenCode", "WorkBuddy")[source]
         identity = "antigravity" if source in (2, 3) else SOURCES[source]
         sessions, session_usage = [], {}
@@ -471,5 +492,6 @@ class AnalyticsStore:
         unit = 0
         quota_crc, rollup_crc = _wire_crc(unit, quota, days, sessions)
         return dict(unit_kind=unit, quota=quota, quota_crc=quota_crc, rollup_crc=rollup_crc,
-                    days=days, sessions=sessions, day_usage=day_usage, session_usage=session_usage,
+                    days=days, sessions=sessions, day_models=day_models, model_crc=model_crc(day_models, CAPACITY),
+                    day_usage=day_usage, session_usage=session_usage,
                     usage_crc=_wire_usage_crc(day_usage, session_usage))
