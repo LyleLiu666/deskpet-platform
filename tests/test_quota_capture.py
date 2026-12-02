@@ -31,6 +31,19 @@ class QuotaCaptureTests(unittest.TestCase):
         for private in (b"secret@example.test", b"other@example.test", b"/private/conversation"):
             self.assertNotIn(private, raw)
 
+    def test_antigravity_status_without_quota_preserves_original_observation_and_expiry(self):
+        reset = self.now + 600
+        self.store.record("antigravity", {"quota": {
+            "gemini-5h": {"remaining_fraction": .75, "reset_in_seconds": 600}}}, self.now)
+        before = self.store.observation("antigravity")
+        self.store.record("antigravity", {"model": "gemini-4-carbon"}, self.now + 100)
+        self.assertEqual(self.store.observation("antigravity"), before)
+        self.assertEqual(self.store.read("antigravity", self.now + 101),
+                         {"gemini-5h": {"remaining_percent": 75, "reset_at": reset}})
+        self.assertIsNone(self.store.read("antigravity", self.now + 301))
+        self.store.record("antigravity", {"quota": {"gemini-5h": {"disabled": True}}}, self.now + 302)
+        self.assertEqual(self.store.read("antigravity", self.now + 303), {})
+
     def test_missing_new_reading_clears_old_data_and_older_writes_cannot_replace_newer(self):
         self.store.record("claude_code", self.claude, self.now)
         self.store.record("claude_code", {}, self.now + 2)

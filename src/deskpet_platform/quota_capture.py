@@ -50,6 +50,10 @@ class QuotaStore:
             yield db
 
     def record(self, source, payload, observed_at):
+        # A status-line update may describe only the model or session. Only
+        # an actual quota report can replace or clear the last observation.
+        if source == "antigravity" and (not isinstance(payload, dict) or "quota" not in payload):
+            return
         reading = READERS[source](payload, observed_at)
         with self._write_connection() as db:
             db.execute("CREATE TABLE IF NOT EXISTS snapshots "
