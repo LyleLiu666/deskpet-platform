@@ -77,6 +77,17 @@ class AnalyticsStoreTest(unittest.TestCase):
         self.assertEqual(result["day_models"][20261125], [("S6.2", 80), ("S6.1", 20)])
         self.assertEqual(result["day_usage"][20261125], (98, 98))
 
+    def test_non_ascii_model_version_still_syncs_daily_totals(self):
+        stamp = "2026-11-25T05:00:00Z"
+        for index, model in enumerate(("gpt-6.2-sol", "gpt-６.２-sol"), 1):
+            row = codex_usage(stamp, 1, str(index), index)
+            row["payload"].update(model=model)
+            row["payload"]["usage"].update(input_tokens=index, cached_input_tokens=0)
+            self.write(".codex/sessions/models.jsonl", row, append=True)
+        result = self.read(0)
+        self.assertEqual(result["days"], [(20261125, 2, 1)])
+        self.assertEqual(dict(result["day_models"][20261125]), {"S6.2": 40, "Other": 60})
+
     def test_midnight_deduplication_incomplete_line_and_replacement(self):
         name = ".codex/sessions/2026/11/20/rollout.jsonl"
         meta = {"type": "session_meta", "payload": {"id": "session"}}
@@ -254,15 +265,17 @@ class AnalyticsStoreTest(unittest.TestCase):
     def test_codex_full_dual_format_replaces_one_usage_after_append(self):
         name = ".codex/sessions/2026/11/25/dual.jsonl"
         modern = codex_usage("2026-11-25T05:00:00Z", 30, "response", 70)
-        modern["payload"].update(thread_id="session", turn_id="turn")
+        modern["payload"].update(thread_id="session", turn_id="turn", model="gpt-6.2-astra")
         modern["payload"]["usage"].update(input_tokens=1_300, cached_input_tokens=1_100)
         modern["payload"]["thread_token_usage"].update(input_tokens=1_800, cached_input_tokens=1_400)
-        self.write(name, {"type": "session_meta", "payload": {"id": "session"}}, modern)
+        context = {"type": "turn_context", "timestamp": modern["timestamp"], "payload": {"model": "gpt-6.2-sol"}}
+        self.write(name, {"type": "session_meta", "payload": {"id": "session"}}, context, modern)
         self.assertEqual(self.read(0)["days"], [(20261125, 30, 1)])
         legacy = codex_legacy("2026-11-25T05:00:45Z", 25, 65)
         legacy["payload"]["info"]["last_token_usage"].update(input_tokens=1_200, cache_read_input_tokens=1_000)
         self.write(name, legacy, append=True)
         result = self.read(0)
+        self.assertEqual(result["day_models"], {20261125: [("A6.2", 100)]})
         self.assertEqual(result["days"], [(20261125, 25, 1)])
         self.assertEqual(result["day_usage"], {20261125: (1_200, 1_000)})
         self.assertEqual(self.read(0), result)
@@ -273,6 +286,11 @@ class AnalyticsStoreTest(unittest.TestCase):
             db.execute("DELETE FROM codex_compatibility")
             db.execute("UPDATE events SET amount=30 WHERE source=0")
             db.execute("UPDATE event_inputs SET input_tokens=1_300,cached_input_tokens=1_100 WHERE source=0")
+        self.assertEqual(self.read(0), result)
+
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("PRAGMA user_version=1")
+            db.execute("UPDATE event_models SET model='gpt-6.2-sol' WHERE source=0")
         self.assertEqual(self.read(0), result)
 
     def test_codex_sparse_mirror_does_not_add_a_second_usage(self):

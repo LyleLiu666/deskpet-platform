@@ -171,9 +171,12 @@ def _codex(row, session, position, stamp, rollout):
                     # The paired response already has a usage report. An
                     # incomplete mirror cannot fill inputs from another baseline.
                     return session, None
+                # A paired mirror updates usage for the existing response. The response
+                # already recorded its explicit model or its original turn context.
                 key = pending or f"legacy:{stamp}:{position}"
                 return session, Event(0, session, key, stamp, amount=amount,
-                                      model=rollout.model, codex_total=totals[0], codex_legacy=not complete, codex_compatibility=bool(pending),
+                                      model="" if pending else rollout.model, codex_total=totals[0],
+                                      codex_legacy=not complete, codex_compatibility=bool(pending),
                                       **input_usage)
         turn = _id(payload.get("turn_id"))
         if kind in ("task_started", "task_complete", "turn_aborted"):

@@ -199,14 +199,18 @@ class AnalyticsStore:
             os.close(fd)
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
             db.executescript(SCHEMA)
-            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            if db.execute("PRAGMA user_version").fetchone()[0] < 2:
                 db.execute("BEGIN IMMEDIATE")
-                if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
                     # Reconcile readable rows again. Retain cached history for
                     # files no longer available on the computer.
                     db.execute("DELETE FROM codex_rollout_cursors")
                     db.execute("DELETE FROM usage_cursors WHERE path IN (SELECT file FROM events WHERE source=1)")
-                    db.execute("PRAGMA user_version=1")
+                if version < 2:
+                    # Refresh existing model assignments for paired Codex reports.
+                    db.execute("DELETE FROM model_cursors WHERE path IN (SELECT file FROM codex_compatibility)")
+                    db.execute("PRAGMA user_version=2")
                 db.commit()
             db.create_aggregate("daily_models", 3, DailyModelMix)
             db.create_aggregate("wire_sum", 1, _WireSum)

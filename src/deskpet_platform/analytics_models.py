@@ -7,7 +7,7 @@ import zlib
 
 
 def model_code(model):
-    if not model:
+    if not model or not model.isascii():
         return "Other"
     model = model.lower()
     gemini = re.fullmatch(r"gemini-\d+(?:\.\d+)?-(carbon|argon|neon|hydrogen)(?:-[a-z0-9-]+)?", model)
