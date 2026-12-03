@@ -12,7 +12,7 @@ import json
 
 
 class TouchTests(unittest.IsolatedAsyncioTestCase):
-    async def test_legacy_message_opens_only_the_matching_pending_session(self):
+    async def test_legacy_message_opens_only_the_matching_notification(self):
         class Wire:
             def __init__(self):
                 self.requests = []
@@ -42,15 +42,18 @@ class TouchTests(unittest.IsolatedAsyncioTestCase):
             channel.epoch, channel.boot, channel.online = "a" * 32, 1, True
             channel.capabilities = {"message_card_summary": 1, "notice_session_open": 1}
             thread = "019a2da9-e5d0-7000-844a-1c30b7f5477d"
+            completed_thread = "019a2da9-e5d0-7000-844a-1c30b7f5477e"
             notifications = board.notifications
             old = notifications.add_agent_event("codex", thread, "old", "response", "old")
             active = notifications.add_agent_event("codex", thread, "new", "response", "current")
             other = notifications.add_agent_event("antigravity", thread, "ask", "response", "other")
+            completed = notifications.add_agent_event("codex", completed_thread, "turn", "completed", "finished")
+            unknown = notifications.add_agent_event("codex", "missing-thread", "turn", "completed", "unknown")
             created = {item["id"]: int(item["created_at"]) for item in notifications.list()}
             with (patch("deskpet_platform.desktop_launch.sys.platform", "darwin"),
                   patch("deskpet_platform.desktop_launch.subprocess.run") as launch):
                 await board.refresh_messages()
-                buttons = [[other, created[other]], [active, created[active]]]
+                buttons = [[completed, created[completed]], [other, created[other]], [active, created[active]]]
                 self.assertIn(buttons,
                               [request.get("rows") for request in wire.requests])
                 records, _ = notifications.legacy_message_snapshot(0, 0, include_session_open=True)
@@ -59,6 +62,9 @@ class TouchTests(unittest.IsolatedAsyncioTestCase):
                     (2, active, created[active] + 1, False),
                     (3, old, created[old], False),
                     (4, other, created[other], True),
+                    (5, completed, created[completed], True),
+                    (6, completed, created[completed] + 1, False),
+                    (7, unknown, created[unknown], False),
                 ):
                     wire.pending = {"id": identity, "created": when, "ticket": ticket}
                     await board.refresh_message_session_open(client, records)
@@ -67,11 +73,13 @@ class TouchTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(wire.requests[-1]["accepted"], expected)
                 self.assertEqual([call.args[0] for call in launch.call_args_list],
                                  [["/usr/bin/open", f"codex://threads/{thread}"],
-                                  ["/usr/bin/open", "-b", "com.google.antigravity"]])
+                                  ["/usr/bin/open", "-b", "com.google.antigravity"],
+                                  ["/usr/bin/open", f"codex://threads/{completed_thread}"]])
+                self.assertFalse(notifications.get(completed)["seen"])
 
                 launch.reset_mock()
                 wire.blocked_read = active
-                wire.pending = {"id": active, "created": created[active], "ticket": 5}
+                wire.pending = {"id": active, "created": created[active], "ticket": 8}
                 wire.requests.clear()
                 await board.refresh_messages()
                 self.assertTrue(any(request.get("accepted") is True for request in wire.requests))
@@ -79,7 +87,7 @@ class TouchTests(unittest.IsolatedAsyncioTestCase):
                 launch.assert_called_once()
 
                 notifications.resolve_response(active)
-                wire.pending = {"id": active, "created": created[active], "ticket": 6}
+                wire.pending = {"id": active, "created": created[active], "ticket": 9}
                 await board.refresh_message_session_open(client, records)
                 self.assertFalse(wire.requests[-1]["accepted"])
                 launch.assert_called_once()

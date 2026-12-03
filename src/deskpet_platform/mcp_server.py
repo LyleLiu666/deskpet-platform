@@ -691,7 +691,7 @@ class BoardSession:
         accepted = False
         try:
             if [request["id"], request["created"]] in rows:
-                args = await asyncio.to_thread(self.notifications.pending_session_launch_args,
+                args = await asyncio.to_thread(self.notifications.legacy_notification_launch_args,
                                                request["id"], request["created"])
                 if args:
                     accepted = await asyncio.to_thread(launch_notification, args)

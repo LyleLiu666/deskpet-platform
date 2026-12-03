@@ -600,14 +600,14 @@ class NotificationStore:
         records = self._items(rows)
         if include_session_open:
             for record, row in zip(records, rows):
-                if record["category"] == "response" and notification_launch_args(row[5], row[8], row[6], row[9]):
+                if notification_launch_args(row[5], row[8], row[6], row[9]):
                     record["open_session"] = True
         return records, (min(65535, completed), min(65535, responses))
 
-    def pending_session_launch_args(self, identity, created):
+    def legacy_notification_launch_args(self, identity, created):
         with closing(self._connect()) as db:
             row = db.execute(f"""SELECT source,session,category,launch_host,created FROM notifications n
-                                WHERE id=? AND ({ACTIVE_QUESTION})""", (identity,)).fetchone()
+                                WHERE id=? AND (category='completed' OR ({ACTIVE_QUESTION}))""", (identity,)).fetchone()
         return notification_launch_args(*row[:4]) if row and int(row[4]) == created else None
 
     def withdrawn_response_count(self):

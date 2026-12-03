@@ -94,7 +94,7 @@ tool_timeout_sec = 1200
 | **OpenCode** | `desk_set_opencode_notifications(enabled=true/false)` | 启用或升级插件后**重启 OpenCode**。中止或删除会话会清除该会话的待应答状态并保留历史记录。支持 macOS / Linux（Windows 暂未启用）。[OpenCode V1 插件配置](https://opencode.ai/v1/docs/plugins/) |
 | **WorkBuddy / WorkBuddy AI** | `desk_set_workbuddy_notifications(enabled=true/false, edition="workbuddy" \| "workbuddy_ai")` | 启用后**重启对应的 WorkBuddy 应用**。提问按请求编号清除，授权请求按会话轮次合并并在该轮结束时清除。支持 macOS / Linux（Windows 暂未启用）。 |
 
-在 Mac 上，点托肯待答详情里的「电脑打开」即可切回发出提醒的软件。Codex 可直达原会话。Claude Code 和 OpenCode 在可识别的终端中运行时会切回该终端，确认来自桌面版时会打开对应应用。待答记录缺少可确认的来源时，托肯只显示消息。WorkBuddy 与 WorkBuddy AI 分别打开各自的应用。
+在 Mac 上，打开托肯的未读或待答消息详情，有「电脑打开」按钮时，点它即可切回发出提醒的软件。Codex 的完成提醒和待答提醒都可直达原会话。Antigravity 打开对应应用。对于 Claude Code 和 OpenCode 的待答提醒，托肯会切回已识别的终端或对应的桌面应用。WorkBuddy 与 WorkBuddy AI 的待答提醒分别打开各自的应用。消息缺少可确认的来源时，托肯只显示详情。
 
 - **更换安装目录后更新钩子**：如果移动了托肯电脑端的安装目录，重新调用一次对应客户端的启用工具即可自动更新旧钩子路径（Codex 更新后需重新在 `/hooks` 审核信任）。
 - **提醒验证与 `doctor` 诊断**：

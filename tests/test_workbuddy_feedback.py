@@ -67,7 +67,7 @@ class WorkBuddyFeedbackTests(unittest.TestCase):
                     records, _ = inbox.legacy_message_snapshot(0, 0, include_session_open=True)
                     row = records[0]
                     self.assertTrue(row.get("open_session"))
-                    self.assertEqual(inbox.pending_session_launch_args(row["id"], int(row["created_at"])),
+                    self.assertEqual(inbox.legacy_notification_launch_args(row["id"], int(row["created_at"])),
                                      ("-b", bundle))
                     cached = inbox.cache_records(active_only=True)[0]
                     self.assertEqual(inbox.cached_notification_launch_args(cached["cache_id"]), ("-b", bundle))
