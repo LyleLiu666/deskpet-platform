@@ -37,6 +37,44 @@ class CompactPollTests(unittest.IsolatedAsyncioTestCase):
                         await session.poll()
                 self.assertEqual(deliver.await_count, int(expected))
 
+    async def test_short_antigravity_question_is_delivered_after_an_idle_poll(self):
+        from deskpet_platform.antigravity_feedback import deliver
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'device.json'
+            CONFIG.save(path)
+            session = BoardSession(path)
+            board = AsyncMock()
+            board.device_id = None
+            board.link.wireless = True
+            board.channel.capabilities = {'text_present': 1, 'notices': 1, 'message_cache': 1}
+            board.status.return_value = {'boot': 1, 'pet_page': 0}
+            board.show_text.return_value = {'status': 'shown'}
+            session.connect = AsyncMock(return_value=board)
+            session.recover_wifi = AsyncMock()
+            event = {'conversationId': 'fixture-session', 'toolCall': {
+                'name': 'ask_question', 'id': 'fixture-request', 'args': {'questions': [{}]}}}
+            now = 100.0
+
+            async def after_poll(_delay):
+                nonlocal now
+                now += 1
+                if now == 101:
+                    deliver(session.notifications, {**event, 'hookEventName': 'PreToolUse'})
+                elif now == 102:
+                    deliver(session.notifications, {**event, 'hookEventName': 'PostToolUse'})
+                    raise asyncio.CancelledError
+
+            with patch('deskpet_platform.mcp_server.time', wraps=time) as clock, \
+                 patch('deskpet_platform.mcp_server.asyncio.sleep', side_effect=after_poll):
+                clock.monotonic.side_effect = lambda: now
+                with self.assertRaises(asyncio.CancelledError):
+                    await session.poll()
+            board.show_text.assert_awaited_once_with('Antigravity 需要应答\nAntigravity', category='response')
+            record, = session.notifications.list()
+            self.assertTrue(record['shown'])
+            self.assertTrue(record['resolved'])
+
     async def test_local_notice_storage_error_keeps_link_online_but_link_failure_drops_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "device.json"
